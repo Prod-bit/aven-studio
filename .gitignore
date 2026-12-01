@@ -14,3 +14,5 @@ scripts/runtime-smoke.cjs
 scripts/packaged-check.cjs
 scripts/visual-check.cjs
 scripts/agent-check.cjs
+
+vendor/voice/

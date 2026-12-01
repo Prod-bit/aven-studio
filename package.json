@@ -9,7 +9,7 @@
     "start": "electron .",
     "build": "tsc --noEmit && vite build",
     "app": "npm run build && electron .",
-    "package:mac": "sh scripts/prepare-engine.sh && npm run build && electron-builder --mac dir --arm64"
+    "package:mac": "sh scripts/prepare-engine.sh && sh scripts/prepare-voice.sh && npm run build && electron-builder --mac dir --arm64"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -46,6 +46,10 @@
       {
         "from": "vendor/llama",
         "to": "llama"
+      },
+      {
+        "from": "vendor/voice",
+        "to": "voice"
       }
     ],
     "mac": {
@@ -54,7 +58,11 @@
       "target": [
         "dir"
       ],
-      "identity": null
+      "identity": null,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Aven utilise le microphone pour la dictée locale.",
+        "NSSpeechRecognitionUsageDescription": "Aven transcrit votre dictée localement sur cet appareil."
+      }
     }
   }
 }
