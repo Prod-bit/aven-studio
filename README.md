@@ -17,9 +17,11 @@ La première compilation télécharge une version précise de llama.cpp depuis s
 
 ## Utilisation
 
-Une conversation peut démarrer sans projet ; le menu dans le composeur permet de l'associer à un dossier, et plusieurs conversations peuvent partager un projet. Dans **Paramètres → Explorer**, recherchez un dépôt Hugging Face public et installez un fichier GGUF entier, ou importez-en un. Aven détecte aussi les GGUF dans la bibliothèque LM Studio, dans le cache Hugging Face et dans les dossiers ajoutés dans les paramètres. Les fichiers externes ne sont ni copiés ni supprimés par Aven. Choisissez un modèle instruct compatible tool calling : la qualité des tâches dépend de ce modèle et de ses ressources mémoire.
+Une conversation peut démarrer sans projet ; le menu dans le composeur permet de l'associer à un dossier, et plusieurs conversations peuvent partager un projet. Dans **Paramètres → Explorer**, recherchez en direct un dépôt Hugging Face public et installez un fichier GGUF entier, ou importez-en un. Aven détecte aussi les GGUF dans la bibliothèque LM Studio, dans le cache Hugging Face et dans les dossiers ajoutés dans les paramètres. Les fichiers externes ne sont ni copiés ni supprimés par Aven. Choisissez un modèle instruct compatible tool calling : la qualité des tâches dépend de ce modèle et de ses ressources mémoire.
 
 Les tâches actives sont enregistrées par étapes. Après une fermeture ou une interruption, utilisez « Reprendre la tâche » ; les actions dont le résultat est inconnu ne sont pas automatiquement rejouées. L'exécution se met en pause si la même action est demandée plusieurs fois de suite sans progrès apparent. Ce mécanisme ne garantit pas une exécution ininterrompue sur plusieurs jours : l'application et l'ordinateur doivent être disponibles et la fenêtre de contexte du modèle est limitée.
+
+L’interface propose des surfaces translucides en clair et sombre, et une image de fond locale configurable. Les sélecteurs de projet et de modèle sont intégrés à l’interface ; un projet peut être renommé sans renommer son dossier.
 
 Les onglets du navigateur utilisent un même profil local persistant. Les cookies persistants survivent à la fermeture de l'application ; les cookies de session et la durée de connexion restent soumis aux règles des sites. Les données de conversation et le profil navigateur restent sur la machine.
 
