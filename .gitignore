@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+
+release/
+vendor/llama/
+
+build/aven.iconset/
+build/icon-source.png
+build/icon.png
+scripts/smoke.cjs
+scripts/runtime-smoke.cjs
+scripts/packaged-check.cjs
+scripts/visual-check.cjs
+scripts/agent-check.cjs

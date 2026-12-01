@@ -1,3 +1,32 @@
 # Aven Studio
 
-Initialisation du dépôt.
+Application macOS expérimentale pour travailler avec des modèles GGUF locaux et un navigateur Chromium intégré. Le catalogue interroge directement Hugging Face ; l'inférence utilise llama.cpp localement, sans abonnement ni clé API.
+
+## Application macOS
+
+La version Apple Silicon est créée dans `release/mac-arm64/Aven Studio.app`. Le moteur llama.cpp est inclus ; ni Node ni un serveur de modèles externe ne sont nécessaires pour l'utilisateur. Cette version locale n'est pas notariée par Apple et n'est pas encore une distribution publique.
+
+Pour reconstruire : Node.js et npm sont nécessaires sur la machine de développement.
+
+```sh
+npm install
+npm run package:mac
+```
+
+La première compilation télécharge une version précise de llama.cpp depuis sa publication officielle et vérifie son SHA-256. `npm run app` lance la version de développement.
+
+## Utilisation
+
+Une conversation peut démarrer sans projet ; le menu dans le composeur permet de l'associer à un dossier, et plusieurs conversations peuvent partager un projet. Dans **Paramètres → Explorer**, recherchez un dépôt Hugging Face public et installez un fichier GGUF entier, ou importez-en un. Aven détecte aussi les GGUF dans la bibliothèque LM Studio, dans le cache Hugging Face et dans les dossiers ajoutés dans les paramètres. Les fichiers externes ne sont ni copiés ni supprimés par Aven. Choisissez un modèle instruct compatible tool calling : la qualité des tâches dépend de ce modèle et de ses ressources mémoire.
+
+Les tâches actives sont enregistrées par étapes. Après une fermeture ou une interruption, utilisez « Reprendre la tâche » ; les actions dont le résultat est inconnu ne sont pas automatiquement rejouées. Les exécutions s'arrêtent après 100 étapes et nécessitent une reprise explicite. Ce mécanisme ne garantit pas une exécution ininterrompue sur plusieurs jours : l'application et l'ordinateur doivent être disponibles et la fenêtre de contexte du modèle est limitée.
+
+Les onglets du navigateur utilisent un même profil local persistant. Les cookies persistants survivent à la fermeture de l'application ; les cookies de session et la durée de connexion restent soumis aux règles des sites. Les données de conversation et le profil navigateur restent sur la machine.
+
+## Limites importantes
+
+L'agent et le navigateur sont expérimentaux. L'agent peut lire et écrire des fichiers texte dans le projet sélectionné ; ne lui donnez accès qu'à un dossier que vous souhaitez lui confier. L'agent lit le DOM et utilise des clics et saisies simples ; il ne possède pas encore Playwright/CDP, d'arbre d'accessibilité complet ni d'analyse visuelle. Les heuristiques d'actions sensibles ne constituent pas une garantie de sécurité : évitez les comptes et opérations sensibles. Les pages peuvent contenir des instructions malveillantes. Les modèles et fichiers téléchargés ont leurs propres licences.
+
+Les paramètres permettent de connecter un serveur MCP HTTP compatible ; chaque appel à ses outils exige une confirmation. La reconnexion est manuelle après redémarrage. Les plugins installables, MCP stdio et authentification MCP, modèles privés ou conditionnels, GGUF découpés, MLX, téléchargements reprenables, terminal intégré, computer use, permissions complètes et multi-agent ne sont pas encore implémentés. L'application n'est pas encore une alternative complète à un IDE d'agents mature.
+
+Voir [les choix techniques](docs/architecture.md).
