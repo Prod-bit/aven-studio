@@ -6,6 +6,7 @@ import {
   Circle,
   Clock,
   Compass,
+  Copy,
   Download,
   FileText,
   FolderOpen,
@@ -772,6 +773,28 @@ export function PlanChecklistCard({ steps }: { steps: StepPlanItem[] }) {
           <span className="ag-plan-title">{s.title}</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+export function AssistantFooter({ content }: { content: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="ag-msg-footer">
+      <button
+        type="button"
+        className="ag-msg-action"
+        title="Copier la réponse"
+        onClick={() => {
+          navigator.clipboard?.writeText(content).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1600);
+          }).catch(() => {});
+        }}
+      >
+        {copied ? <Check size={12} /> : <Copy size={12} />}
+        <span>{copied ? 'Copié' : 'Copier'}</span>
+      </button>
     </div>
   );
 }
