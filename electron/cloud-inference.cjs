@@ -155,7 +155,7 @@ async function discoverModels({ provider, apiKey, baseUrl }) {
   }
 }
 
-function toAnthropicPayload(modelId, messages, tools) {
+function toAnthropicPayload(modelId, messages, tools, effort = 'medium') {
   const systemParts = [];
   const outMsgs = [];
   for (const m of messages || []) {
@@ -210,10 +210,14 @@ function toAnthropicPayload(modelId, messages, tools) {
     description: t.function.description || '',
     input_schema: t.function.parameters || { type: 'object', properties: {} },
   }));
+  const supportsThink = /claude-(3-7|sonnet-4|opus-4|4)/i.test(modelId || '');
+  const budget = effort === 'high' ? 16384 : effort === 'medium' ? 6144 : effort === 'low' ? 2048 : 0;
+  const useThinking = supportsThink && budget > 0;
   return {
     model: modelId,
-    max_tokens: 8192,
+    max_tokens: useThinking ? budget + 6144 : 8192,
     stream: true,
+    ...(useThinking ? { thinking: { type: 'enabled', budget_tokens: budget } } : {}),
     ...(systemParts.length ? { system: systemParts.join('\n\n') } : {}),
     messages: outMsgs,
     ...(anthropicTools.length ? { tools: anthropicTools } : {}),
@@ -301,11 +305,12 @@ async function readAnthropicStream(response, onProgress = () => {}) {
   };
 }
 
-async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools, onProgress, signal }) {
+async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools, effort = 'medium', onProgress, signal }) {
   const cfg = PROVIDERS[provider] || PROVIDERS.custom;
   const root = String(baseUrl || cfg.baseUrl || '').replace(/\/+$/, '');
   if (!root) throw Error('Adresse API manquante pour ce fournisseur.');
   const started = Date.now();
+  let omitEffortParam = false;
 
   for (let attempt = 0; attempt < 4; attempt++) {
     if (signal?.aborted) throw Error('Arrêt demandé');
@@ -318,13 +323,18 @@ async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools,
             Authorization: `Bearer ${apiKey}`,
             ...(provider === 'openrouter' ? { 'HTTP-Referer': 'https://aven.studio', 'X-Title': 'Aven Studio' } : {}),
           };
+    const isReasoningModel = /^(o1|o3|o4|gpt-5)|gemini-2\.5|deepseek-r1|qwq|grok-3-mini/i.test(modelId || '');
+    const effortParam = !omitEffortParam && isReasoningModel
+      ? { reasoning_effort: effort === 'instant' ? (provider === 'openai' ? 'low' : 'none') : effort }
+      : {};
     const payload =
       cfg.protocol === 'anthropic'
-        ? toAnthropicPayload(modelId, messages, tools)
+        ? toAnthropicPayload(modelId, messages, tools, omitEffortParam ? 'instant' : effort)
         : {
             model: modelId,
             messages,
             ...(tools?.length ? { tools } : {}),
+            ...effortParam,
             stream: true,
             ...(provider === 'openai' || provider === 'openrouter' ? { stream_options: { include_usage: true } } : {}),
           };
@@ -349,6 +359,10 @@ async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools,
     }
 
     const detail = await response.text();
+    if (response.status === 400 && !omitEffortParam && /reasoning_effort|thinking|budget_tokens/i.test(detail)) {
+      omitEffortParam = true;
+      continue;
+    }
     if (response.status === 401 || response.status === 403) {
       throw Object.assign(Error(`Clé API ${cfg.label} invalide ou refusée (${response.status}).`), { permanent: true });
     }
