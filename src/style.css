@@ -20,3 +20,4 @@
 .message-image{display:block;max-width:min(220px,100%);max-height:180px;border-radius:10px;margin:0 0 10px;object-fit:contain}.attachments span{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .custom-wallpaper .sidebar,.custom-wallpaper .settings-nav{background:rgb(27 35 29 / var(--user-opacity,.57))}[data-theme=dark] .custom-wallpaper .sidebar,[data-theme=dark] .custom-wallpaper .settings-nav{background:rgb(20 25 21 / var(--user-opacity,.58))}
 .observation{color:#879382;font:11px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;border-left:2px solid #819a7d45;padding-left:10px;max-height:105px;overflow:auto}[data-theme=dark] .observation{color:#a7b6a4}
+.retry-notice{margin:12px 0;padding:10px 12px;border:1px solid #819a7d35;border-radius:9px;color:#879a83;background:#819a7d12;font-size:12px}
