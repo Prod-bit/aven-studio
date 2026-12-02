@@ -1,0 +1,17 @@
+const pty=require('node-pty');
+module.exports=function({ipcMain,app,projects,emit}){
+ const sessions=new Map();
+ const get=id=>{const s=sessions.get(id);if(!s)throw Error('Terminal fermé');return s};
+ ipcMain.handle('pty:open',(_e,id)=>{
+  const project=projects().find(p=>p.id===id);if(!project)throw Error('Sélectionnez un projet');
+  if(sessions.has(id))return {buffer:get(id).buffer};
+  const child=pty.spawn(process.env.SHELL||'/bin/zsh',['-l'],{name:'xterm-256color',cols:80,rows:24,cwd:project.path,env:{...process.env,TERM:'xterm-256color'}});
+  const session={child,buffer:''};sessions.set(id,session);
+  child.onData(data=>{session.buffer=(session.buffer+data).slice(-200000);emit('pty:data',{id,data})});
+  child.onExit(({exitCode})=>{sessions.delete(id);emit('pty:data',{id,data:`\r\n[Terminal fermé : ${exitCode}]\r\n`})});
+  return {buffer:''};
+ });
+ ipcMain.handle('pty:write',(_e,id,data)=>{if(typeof data!=='string'||data.length>100000)throw Error('Entrée invalide');get(id).child.write(data)});
+ ipcMain.handle('pty:resize',(_e,id,cols,rows)=>{if(!Number.isInteger(cols)||!Number.isInteger(rows)||cols<2||rows<1||cols>500||rows>300)return;get(id).child.resize(cols,rows)});
+ app.on('before-quit',()=>{for(const s of sessions.values())s.child.kill();sessions.clear()});
+};
