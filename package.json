@@ -9,7 +9,8 @@
     "start": "electron .",
     "build": "tsc --noEmit && vite build",
     "app": "sh scripts/prepare-voice.sh && npm run build && electron .",
-    "package:mac": "sh scripts/prepare-engine.sh && sh scripts/prepare-voice.sh && npm run build && electron-builder --mac dir --arm64"
+    "package:mac": "sh scripts/prepare-engine.sh && sh scripts/prepare-voice.sh && npm run build && electron-builder --mac dir --arm64",
+    "install:mac": "sh scripts/install-mac.sh"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

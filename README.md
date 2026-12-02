@@ -41,3 +41,9 @@ La barre supérieure propose le navigateur, les fichiers du projet, un terminal 
 Le trombone ajoute des extraits de fichiers texte, le contenu d'un dossier ou des images au contexte. Les textes sont limités à 5 000 caractères au total. L'analyse d'image nécessite un modèle vision pris en charge par llama.cpp et son fichier `mmproj` compatible à côté du modèle ; les images sont conservées dans l'historique local.
 
 La dictée utilise la reconnaissance vocale locale de macOS en français quand elle est disponible. L'autorisation du microphone et de la reconnaissance vocale est nécessaire. Le parcours complet avec microphone n'a pas encore été vérifié sur cette installation.
+
+### Mettre à jour l’application installée sur ce Mac
+
+Fermez Aven Studio, puis exécutez `npm run install:mac` depuis le dépôt. La commande construit la version locale et remplace `/Applications/Aven Studio.app`, en conservant une sauvegarde de la version précédente. Elle ne télécharge pas automatiquement les mises à jour GitHub : récupérez d’abord les changements du dépôt si nécessaire. Il n’existe pas encore de mise à jour automatique signée.
+
+Dans une conversation, `/goal objectif` conserve l’objectif et reprend les cycles jusqu’à ce que le modèle déclare l’objectif achevé avec une preuve indiquée. Cette preuve reste à vérifier : le modèle peut se tromper. `/loop 10m objectif` répète une vérification toutes les dix minutes (par défaut : cinq minutes) jusqu’à suspension. Ces fonctions nécessitent que l’application et la session Mac soient actives ; les erreurs permanentes et les blocages peuvent arrêter la tâche.
