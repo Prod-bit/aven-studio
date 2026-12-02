@@ -7,6 +7,11 @@ func send(_ type: String, _ value: String) {
     let payload = ["type": type, "value": value]
     if let data = try? JSONSerialization.data(withJSONObject: payload), let line = String(data: data, encoding: .utf8) { print(line); fflush(stdout) }
 }
+if CommandLine.arguments.contains("--probe") {
+    let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "fr-FR"))
+    send("probe", recognizer?.supportsOnDeviceRecognition == true ? "available" : "unavailable")
+    exit(0)
+}
 let engine = AVAudioEngine()
 var request: SFSpeechAudioBufferRecognitionRequest?
 var task: SFSpeechRecognitionTask?

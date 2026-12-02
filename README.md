@@ -29,6 +29,15 @@ Les onglets du navigateur utilisent un même profil local persistant. Les cookie
 
 L'agent peut rechercher le Web via le navigateur intégré, lire une page par portions et enregistrer dans un nouveau fichier du projet une image publique HTTPS PNG, JPEG ou WebP. Les images existantes ne sont pas écrasées ; les URL avec redirection ne sont pas encore prises en charge. L'agent et le navigateur sont expérimentaux. L'agent peut lire et écrire des fichiers texte dans le projet sélectionné ; ne lui donnez accès qu'à un dossier que vous souhaitez lui confier. L'agent lit le DOM et utilise des clics et saisies simples ; il ne possède pas encore Playwright/CDP, d'arbre d'accessibilité complet ni d'analyse visuelle. Les heuristiques d'actions sensibles ne constituent pas une garantie de sécurité : évitez les comptes et opérations sensibles. Les pages peuvent contenir des instructions malveillantes. Les modèles et fichiers téléchargés ont leurs propres licences.
 
-Les paramètres permettent de connecter un serveur MCP HTTP compatible ; chaque appel à ses outils exige une confirmation. La reconnexion est manuelle après redémarrage. Les plugins installables, MCP stdio et authentification MCP, modèles privés ou conditionnels, GGUF découpés, MLX, téléchargements reprenables, terminal intégré, computer use, permissions complètes et multi-agent ne sont pas encore implémentés. L'application n'est pas encore une alternative complète à un IDE d'agents mature.
+Les paramètres permettent de connecter un serveur MCP HTTP compatible ; chaque appel à ses outils exige une confirmation. La reconnexion est manuelle après redémarrage. Les plugins installables, MCP stdio et authentification MCP, modèles privés ou conditionnels, GGUF découpés, MLX, téléchargements reprenables, terminal interactif complet, computer use, permissions complètes et multi-agent ne sont pas encore implémentés. L'application n'est pas encore une alternative complète à un IDE d'agents mature.
 
 Voir [les choix techniques](docs/architecture.md).
+
+
+## Panneaux et contexte
+
+La barre supérieure propose le navigateur, les fichiers du projet, un terminal de commandes et le diff Git des fichiers suivis. Le terminal exécute une commande à la fois, sans shell interactif, et l'arrête après 120 secondes. Le menu ouvre aussi l'application Simulator d'Apple séparément ; le simulateur n'est pas intégré au panneau.
+
+Le trombone ajoute des extraits de fichiers texte, le contenu d'un dossier ou des images au contexte. Les textes sont limités à 5 000 caractères au total. L'analyse d'image nécessite un modèle vision pris en charge par llama.cpp et son fichier `mmproj` compatible à côté du modèle ; les images sont conservées dans l'historique local.
+
+La dictée utilise la reconnaissance vocale locale de macOS en français quand elle est disponible. L'autorisation du microphone et de la reconnaissance vocale est nécessaire. Le parcours complet avec microphone n'a pas encore été vérifié sur cette installation.

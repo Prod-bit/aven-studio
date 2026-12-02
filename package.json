@@ -8,7 +8,7 @@
     "dev": "vite --host 127.0.0.1",
     "start": "electron .",
     "build": "tsc --noEmit && vite build",
-    "app": "npm run build && electron .",
+    "app": "sh scripts/prepare-voice.sh && npm run build && electron .",
     "package:mac": "sh scripts/prepare-engine.sh && sh scripts/prepare-voice.sh && npm run build && electron-builder --mac dir --arm64"
   },
   "dependencies": {
