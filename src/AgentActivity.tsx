@@ -12,6 +12,7 @@ import {
   Globe,
   Layers,
   Loader2,
+  Minimize2,
   Search,
   Sparkles,
   Terminal,
@@ -284,7 +285,7 @@ export function buildTimeline(messages: EnrichedMsg[]): TimelineEntry[] {
         continue;
       }
       const diffStats =
-        name === 'project_write'
+        name === 'project_write' || name === 'project_edit'
           ? parseDiffFromObservation(next?.content, args.path) || (args.path ? { path: String(args.path), added: 0, removed: 0 } : undefined)
           : name === 'project_download_image' && args.path && !next?.content?.startsWith('Erreur')
           ? { path: String(args.path), added: 1, removed: 0 }
@@ -384,6 +385,7 @@ function SingleStepView({ step }: { step: StepItem }) {
       );
       break;
     case 'project_write':
+    case 'project_edit':
       headerContent = (
         <>
           <span className="ag-step-verb">Modifié</span>
@@ -394,6 +396,40 @@ function SingleStepView({ step }: { step: StepItem }) {
               <span className="diff-minus">-{diffStats.removed}</span>
             </span>
           )}
+        </>
+      );
+      break;
+    case 'project_grep':
+      headerContent = (
+        <>
+          <Search size={13} className="ag-row-icon" />
+          <span className="ag-step-verb">Recherché dans le code · {String(args.query || '')}</span>
+        </>
+      );
+      break;
+    case 'browser_scroll':
+      headerContent = (
+        <>
+          <Globe size={13} className="ag-row-icon" />
+          <span className="ag-step-verb">Défilement page ({String(args.direction || 'down')})</span>
+        </>
+      );
+      break;
+    case 'agent_delegate_batch':
+      headerContent = (
+        <>
+          <Layers size={13} className="ag-row-icon" />
+          <span className="ag-step-verb">
+            Lancé {Array.isArray(args.objectives) ? args.objectives.length : 'plusieurs'} sous-agents en parallèle
+          </span>
+        </>
+      );
+      break;
+    case 'agent_wait_all':
+      headerContent = (
+        <>
+          <Layers size={13} className="ag-row-icon" />
+          <span className="ag-step-verb">Collecte des résultats des sous-agents</span>
         </>
       );
       break;
@@ -495,6 +531,19 @@ function SingleStepView({ step }: { step: StepItem }) {
         <>
           <Globe size={13} className="ag-row-icon" />
           <span className="ag-step-verb">Analysé les images de la page</span>
+        </>
+      );
+      break;
+    case 'compact_context':
+      headerContent = (
+        <>
+          <Minimize2 size={13} className="ag-row-icon" />
+          <span className="ag-step-verb">
+            Contexte compacté{args.reason ? ` (${args.reason})` : ''}
+            {args.beforeTokens && args.afterTokens
+              ? ` · ${Number(args.beforeTokens).toLocaleString('fr-FR')} → ${Number(args.afterTokens).toLocaleString('fr-FR')} tok`
+              : ''}
+          </span>
         </>
       );
       break;
