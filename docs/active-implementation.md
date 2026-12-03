@@ -1,28 +1,10 @@
-# Active implementation — desktop agent workspace
+# État de l’implémentation
 
-Goal remains active. Do not equate compilation with installation or full completion.
+Ce fichier décrit l’état du code et les validations connues ; il ne signifie pas que le paquet installé dans `/Applications` est à jour.
 
-Implemented in working tree, not yet installed:
-- xterm + node-pty persistent terminal per project; Electron shell and PTY resize verified with /tmp/aven-pty-check.cjs.
-- BrowserWindow transparent background and macOS under-window vibrancy; renderer surfaces support opacity 0. Visual effect must be checked on the actual installed app, dark and light, over another window.
-- Per-generation metrics from actual response usage and timings, plus measured elapsed request duration. Missing counters display unknown. Streaming text and fragmented tool calls now supported; no loading percentage yet.
-
-Outstanding explicit requirements:
-- Independent subagent runtime contexts, cancellation, persisted state, parent delegation and result return.
-- Isolated browser views per subagent and selectable right-panel list with live task state.
-- Verify streamed output against real llama.cpp model and visually in app. Detailed loading status remains outstanding; never invent loading percentage.
-- Visual refinement and verification including native transparency, resizing and menus.
-- Build, install in /Applications, verify installed bundle equals built bundle, reopen; preserve active tasks/drafts.
-- Publish source updates to GitHub with fresh remote lease. Uncommitted work includes previous UI fixes.
-
-Current architecture has global running/aborter/server/view and must be refactored for isolation; do not simply remove the concurrency guard.
-
-Subagent groundwork added:
-- electron/subagent-runtime.cjs implements separate records, controllers, bounded concurrency, injectable inference/tool sessions, persisted tool checkpoints and interrupted outcome reconciliation. tests/subagent-runtime.cjs verifies separate contexts and synthetic sessions; not yet connected to app.
-- electron/subagent-browser.cjs creates independent Chromium WebContentsViews and persistent partition per child, with inspect/search/navigate/click/type. Actual Electron isolation test tests/subagent-browser.cjs passed: separate pages, input/click, separate sessions. App integration remains required.
-
-Service integration now exists in electron/subagent-service.cjs, initialized at app startup. Preload exposes list/spawn/stop/resume/layout and update events. Two children completed project inspection through Electron IPC with simulated inference (/tmp/aven-subagents-integration.cjs). Model requests now queue and carry per-task signals; startServer only runs within this queue. UI and parent delegation tools remain outstanding. Check stopEngine/settings context changes during child inference and runtime shutdown before completion.
-
-SubagentsPanel.tsx now added to right-panel menu with task creation, list, status, events, stop/resume and native browser viewport. agent_delegate/agent_status tools added to parent. Build and IPC two-child integration passed; visual UI and real-model parent delegation unverified.
-
-Real local Qwen3-Coder delegation verified using /tmp/aven-real-delegation.cjs: parent invoked child, child read temporary fact.txt, child completed with ORCHID, parent retrieved and reported ORCHID and completed; 34 streamed updates received. First output inspected wrong conversation because UI auto-created another empty conversation; second run printed all parent statuses and confirmed completion. No user project modified. Runtime unload/context setting guards now account for active children and in-flight inference; parent cannot conclude while children run.
+- Le terminal utilise xterm et node-pty. Le panneau Simulator et le navigateur sont intégrés à Electron.
+- Les sous-agents disposent de contextes, d’états persistés et de navigateurs séparés. Leurs demandes d’inférence partagent une file. La délégation à un vrai modèle local a déjà été essayée ; un parcours démarrer, arrêter, reprendre et consulter le résultat a aussi été vérifié dans l’interface avec un moteur simulé.
+- L’agent et les sous-agents demandent par défaut une confirmation avec aperçu pour les écritures de fichiers texte. Les commandes sont désactivées par défaut. Les confirmations des actions dans le navigateur et des commandes sensibles reposent sur des règles heuristiques et ne remplacent pas une isolation de sécurité.
+- L’inspection du navigateur exploite le DOM, des attributs accessibles et les Shadow DOM ouverts. L’agent principal peut envoyer une capture à un modèle local avec projecteur vision ; le transfert a été vérifié avec un moteur simulé puis avec un modèle local Qwen2.5-VL 3B, qui a lu un mot affiché sur une page de test ; les deux premiers appels au navigateur étaient simulés dans cet essai.
+- Le guide des modèles fournit des recherches et une estimation indicative à partir de la mémoire totale. La compatibilité et les performances réelles dépendent du modèle et du contexte.
+- Les changements actuels doivent être reconstruits et vérifiés avant une éventuelle mise à jour de l’application installée. Les vérifications avec matériel et fournisseurs réels dépendent des appareils, modèles, comptes et permissions disponibles.

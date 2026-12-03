@@ -493,3 +493,12 @@ textarea:focus,textarea:focus-visible,input:focus,input:focus-visible{outline:no
 .sim-dock button{border:0;background:transparent;color:#a1a1aa;width:30px;height:28px;border-radius:6px;display:grid;place-items:center;transition:background .12s ease,color .12s ease}
 .sim-dock button:hover,.sim-dock button.on{background:rgba(255,255,255,.1);color:#f4f4f5}
 .sim-dock button:disabled{opacity:.45;cursor:default}
+
+.model-guide{border:1px solid var(--border,#dedede);border-radius:10px;padding:14px;margin:0 0 16px;background:var(--surface,#fff)}
+.model-guide-uses{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.model-guide-uses button{border:1px solid #ccc;border-radius:6px;background:transparent;color:inherit;padding:5px 9px}.model-guide-uses button.selected{background:#606060;color:#fff}.model-guide p{font-size:12px;line-height:1.5;margin:0;opacity:.75}
+[data-theme=dark] .model-guide{background:rgba(255,255,255,.035);border-color:rgba(255,255,255,.12)}
+[data-theme=dark] .model-guide-uses button{border-color:rgba(255,255,255,.25)}
+.subagent-meta{display:flex;flex-wrap:wrap;gap:6px 14px;padding:8px 14px;font-size:11px;opacity:.72;overflow-wrap:anywhere}
+.model-guide-suggestion{margin-top:9px;padding:0;border:0;background:transparent;color:inherit;text-decoration:underline;font-size:12px}
+.agent-model-status{font-size:11px;opacity:.65;padding:0 0 5px 25px;overflow-wrap:anywhere}
+.ag-loading-track{height:4px;max-width:320px;margin:6px 0 8px 26px;background:rgba(127,127,127,.22);border-radius:4px;overflow:hidden}.ag-loading-track span{height:100%;display:block;background:currentColor;opacity:.65;transition:width .2s ease}

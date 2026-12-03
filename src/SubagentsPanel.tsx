@@ -8,14 +8,22 @@ export function SubagentsPanel({ parentId, model, obscured }: { parentId: string
   const [objective, setObjective] = useState('');
   const [error, setError] = useState('');
   const [showBrowser, setShowBrowser] = useState(false);
-  const [progress, setProgress] = useState<Record<string, string>>({});
+  const [progress, setProgress] = useState<Record<string, { text?: string; phase?: string; effectiveModel?: string }>>({});
   const viewport = useRef<HTMLDivElement>(null);
+  const visible = tasks.filter(t => t.parentId === parentId);
+  const task = visible.find(t => t.id === selected) || visible[0];
+  const selectedTaskId = task?.id || '';
 
   useEffect(() => {
     window.aven.subagentsList().then(setTasks).catch((e: Error) => setError(e.message));
     return window.aven.on('subagents:update', (value: any) => {
       if (Array.isArray(value)) setTasks(value);
-      else if (value.type === 'progress') setProgress(p => ({ ...p, [value.id]: value.content || value.thinking || '' }));
+      else if (value.type === 'progress') setProgress(p => ({ ...p, [value.id]: {
+        ...p[value.id],
+        ...(value.phase ? { phase: value.phase, text: '' } : {}),
+        ...(value.effectiveModel ? { effectiveModel: value.effectiveModel } : {}),
+        ...(value.content || value.thinking ? { text: value.content || value.thinking } : {}),
+      } }));
       else if (value.type === 'error') setError(value.message);
     });
   }, []);
@@ -24,7 +32,7 @@ export function SubagentsPanel({ parentId, model, obscured }: { parentId: string
     const update = () => {
       const r = viewport.current?.getBoundingClientRect();
       window.aven
-        .subagentsLayout(selected, showBrowser && !obscured && r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null)
+        .subagentsLayout(selectedTaskId, showBrowser && !obscured && r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null)
         .catch((e: Error) => setError(e.message));
     };
     update();
@@ -36,7 +44,7 @@ export function SubagentsPanel({ parentId, model, obscured }: { parentId: string
       window.removeEventListener('resize', update);
       window.aven.subagentsLayout(null, null).catch(() => {});
     };
-  }, [selected, showBrowser, obscured, tasks.length]);
+  }, [selectedTaskId, showBrowser, obscured]);
 
   useEffect(() => {
     setSelected('');
@@ -44,8 +52,7 @@ export function SubagentsPanel({ parentId, model, obscured }: { parentId: string
     setObjective('');
   }, [parentId]);
 
-  const visible = tasks.filter(t => t.parentId === parentId);
-  const task = visible.find(t => t.id === selected) || visible[0];
+  const statusLabels: Record<string, string> = { queued: 'En attente', running: 'En cours', stopping: 'Arrêt en cours', paused: 'En pause', failed: 'Échec', interrupted: 'Interrompu', completed: 'Terminé' };
 
   return (
     <div className="subagents-panel">
@@ -73,7 +80,7 @@ export function SubagentsPanel({ parentId, model, obscured }: { parentId: string
       {error && <p className="subagent-error" role="alert">{error}</p>}
       <div className="subagent-list">
         {visible.map(t => {
-          const running = ['running', 'queued'].includes(t.status);
+          const running = ['running', 'queued', 'stopping'].includes(t.status);
           const count = t.events.filter(e => e.kind === 'action').length;
           return (
             <button
@@ -86,7 +93,7 @@ export function SubagentsPanel({ parentId, model, obscured }: { parentId: string
                 <strong>{t.objective}</strong>
               </div>
               <small>
-                {t.status} · {count} action{count !== 1 ? 's' : ''}
+                {statusLabels[t.status] || t.status} · {count} action{count !== 1 ? 's' : ''}
               </small>
             </button>
           );
@@ -109,6 +116,10 @@ export function SubagentsPanel({ parentId, model, obscured }: { parentId: string
             ) : ['paused', 'failed', 'interrupted'].includes(task.status) ? (
               <button onClick={() => window.aven.subagentsResume(task.id).catch((e: Error) => setError(e.message))}>Reprendre</button>
             ) : null}
+          </div>
+          <div className="subagent-meta">
+            <span>État : {statusLabels[task.status] || task.status}</span>
+            <span title={progress[task.id]?.effectiveModel || task.model}>Modèle : {(progress[task.id]?.effectiveModel || task.model)?.split('/').pop()?.split('::').pop() || 'inconnu'}</span>
           </div>
           {showBrowser ? (
             <div className="subagent-viewport" ref={viewport} />
@@ -136,10 +147,10 @@ export function SubagentsPanel({ parentId, model, obscured }: { parentId: string
                   </details>
                 );
               })}
-              {['running', 'queued'].includes(task.status) && (
+              {['running', 'queued', 'stopping'].includes(task.status) && (
                 <div className="ag-live-status-line">
                   <Loader2 size={13} className="spin-svg" />
-                  <span className="ag-shimmer-text">{progress[task.id] || 'Exécution en cours…'}</span>
+                  <span className="ag-shimmer-text">{task.status === 'stopping' ? 'Arrêt en cours…' : task.status === 'queued' ? 'En attente d’un créneau…' : task.pending ? `Outil en cours : ${task.pending.name}` : progress[task.id]?.phase === 'waiting' ? 'En attente du moteur…' : progress[task.id]?.text || 'Exécution en cours…'}</span>
                 </div>
               )}
               {(task.result || task.error) && (

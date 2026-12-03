@@ -37,6 +37,8 @@ export type SubagentRecord = {
   id: string;
   parentId: string;
   objective: string;
+  model?: string;
+  pending?: { name: string } | null;
   status: string;
   result?: string;
   error?: string;
@@ -813,7 +815,7 @@ export function LiveAgentFooter({
     setElapsed(0);
     const t = setInterval(() => setElapsed(s => s + 1), 1000);
     return () => clearInterval(t);
-  }, [status]);
+  }, []);
 
   const parsed = splitThinkingText(live?.content || '');
   const thinkingText = [live?.thinking, parsed.thinking].filter(Boolean).join('\n').trim();
@@ -836,6 +838,7 @@ export function LiveAgentFooter({
     : isThinkingNow && thinkingText
     ? ''
     : status || 'Réflexion en cours…';
+  const loadPercent = status.startsWith('Chargement du modèle') ? status.match(/\b(\d{1,3})%/) : null;
 
   return (
     <div className="ag-live-zone">
@@ -872,6 +875,7 @@ export function LiveAgentFooter({
           {elapsed >= 2 && <span className="ag-step-dur">{elapsed}s</span>}
         </div>
       )}
+      {loadPercent && <div className="ag-loading-track" role="progressbar" aria-label="Chargement du modèle" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Number(loadPercent[1])}><span style={{ width: `${Math.min(100, Number(loadPercent[1]))}%` }} /></div>}
     </div>
   );
 }
