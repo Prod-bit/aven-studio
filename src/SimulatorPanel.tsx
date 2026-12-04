@@ -58,7 +58,7 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
     frameBusyRef.current = true;
     try {
       const res = await window.aven.simFrame(target);
-      if (res?.dataUrl) {
+      if (res?.dataUrl && activeUdidRef.current === target) {
         setFrame(res.dataUrl);
         setLoading(false);
       }
@@ -157,7 +157,7 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
     pointerDownRef.current = true;
     setDragging(true);
     lastMoveAtRef.current = performance.now();
-    window.aven.simTouch({ udid: selectedUdid, phase: 'down', x: pt.x, y: pt.y }).catch(() => {});
+    window.aven.simTouch({ udid: selectedUdid, phase: 'down', x: pt.x, y: pt.y }).catch((e: Error) => flashToast(e.message || 'Interaction impossible', 4000));
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -182,7 +182,7 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
           setTimeout(() => captureOnce(), 110);
           setTimeout(() => captureOnce(), 320);
         })
-        .catch(() => {});
+        .catch((e: Error) => flashToast(e.message || 'Interaction impossible', 4000));
     }
   };
 
@@ -243,6 +243,8 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
 
   const handleSwitchDevice = async (udid: string) => {
     setOpenMenu('');
+    activeUdidRef.current = udid;
+    setFrame('');
     setSelectedUdid(udid);
     const dev = devices.find(d => d.udid === udid);
     if (dev && !dev.isBooted) {
@@ -274,13 +276,13 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
   };
 
   const handleHome = async () => {
-    await window.aven.simHome(selectedUdid || 'booted').catch(() => {});
+    await window.aven.simHome(selectedUdid || 'booted').catch((e: Error) => flashToast(e.message || 'Action impossible', 4000));
     setTimeout(() => captureOnce(), 180);
     setTimeout(() => captureOnce(), 450);
   };
 
   const handleHardwareButton = async (button: 'lock' | 'volume_up' | 'volume_down') => {
-    await window.aven.simButton({ udid: selectedUdid || 'booted', button }).catch(() => {});
+    await window.aven.simButton({ udid: selectedUdid || 'booted', button }).catch((e: Error) => flashToast(e.message || 'Action impossible', 4000));
     setTimeout(() => captureOnce(), 220);
   };
 
@@ -457,7 +459,7 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
           </div>
         ) : (
           <div className={'sim-bezel ' + (landscape ? 'landscape' : '')} style={{ transform: `scale(${effectiveScale})` }}>
-            <button type="button" className="sim-hw-btn sim-hw-action" title="Bouton Action" onClick={() => handleHardwareButton('volume_up')} />
+            <span className="sim-hw-btn sim-hw-action" aria-hidden="true" />
             <button type="button" className="sim-hw-btn sim-hw-vol-up" title="Volume +" onClick={() => handleHardwareButton('volume_up')} />
             <button type="button" className="sim-hw-btn sim-hw-vol-down" title="Volume −" onClick={() => handleHardwareButton('volume_down')} />
             <button type="button" className="sim-hw-btn sim-hw-power" title="Verrouiller / Réveiller" onClick={() => handleHardwareButton('lock')} />

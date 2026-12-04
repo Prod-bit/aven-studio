@@ -1,3 +1,6 @@
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import rehypeHighlight from 'rehype-highlight';
 import React, { useEffect, useState } from 'react';
 import {
   Check,
@@ -31,6 +34,7 @@ export type EnrichedMsg = {
   toolName?: string;
   lineCount?: number;
   subagentId?: string;
+  interrupted?: boolean;
 };
 
 export type SubagentRecord = {
@@ -105,70 +109,40 @@ export function FileChip({ path, suffix }: { path: string; suffix?: string }) {
   );
 }
 
-function renderInlineTokens(text: string): React.ReactNode[] {
-  const parts = text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
-      return (
-        <code key={idx} className="ag-inline-code">
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
-      return <strong key={idx}>{part.slice(2, -2)}</strong>;
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
+function nodeText(node: React.ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join('');
+  if (React.isValidElement<{children?: React.ReactNode}>(node)) return nodeText(node.props.children);
+  return '';
+}
+
+function CopyControl({ label, getText }: { label: string; getText: () => string }) {
+  const [state, setState] = useState<'idle'|'copied'|'error'>('idle');
+  return <button type="button" className="ag-copy-control" aria-label={label} onClick={async()=>{
+    try { if (!navigator.clipboard) throw Error('Presse-papiers indisponible'); await navigator.clipboard.writeText(getText()); setState('copied'); }
+    catch { setState('error'); }
+    window.setTimeout(()=>setState('idle'),2000);
+  }}>{state==='copied'?<Check size={13}/>:<Copy size={13}/>} {state==='copied'?'Copié':state==='error'?'Copie impossible':'Copier'}</button>;
+}
+
+function CodeBlock({ children }: { children?: React.ReactNode }) {
+  return <div className="ag-code-wrap"><CopyControl label="Copier le code" getText={()=>nodeText(children).replace(/\n$/, '')}/><pre className="ag-code-block">{children}</pre></div>;
+}
+
+function TableBlock({ children }: { children?: React.ReactNode }) {
+  const ref = React.useRef<HTMLTableElement>(null);
+  return <div className="ag-table-wrap"><div className="ag-table-actions"><CopyControl label="Copier le tableau" getText={()=>Array.from(ref.current?.querySelectorAll('tr') || []).map(row=>Array.from(row.querySelectorAll('th,td')).map(cell=>(cell.textContent || '').replace(/\s+/g,' ').trim()).join('\t')).join('\n')}/></div><div className="ag-table-scroll"><table ref={ref}>{children}</table></div></div>;
 }
 
 export function FormattedAnswer({ content, streaming }: { content: string; streaming?: boolean }) {
-  const blocks = content.split(/(```[\s\S]*?```)/g);
   return (
     <div className="ag-prose">
-      {blocks.map((block, bIdx) => {
-        if (block.startsWith('```') && block.endsWith('```')) {
-          const inner = block.slice(3, -3);
-          const nl = inner.indexOf('\n');
-          const code = nl >= 0 ? inner.slice(nl + 1) : inner;
-          return (
-            <pre key={bIdx} className="ag-code-block">
-              <code>{code}</code>
-            </pre>
-          );
-        }
-        const lines = block.split('\n');
-        const elements: React.ReactNode[] = [];
-        let listItems: string[] = [];
-        const flushList = (keyPrefix: string) => {
-          if (!listItems.length) return;
-          elements.push(
-            <ul key={keyPrefix} className="ag-list">
-              {listItems.map((li, i) => (
-                <li key={i}>{renderInlineTokens(li)}</li>
-              ))}
-            </ul>
-          );
-          listItems = [];
-        };
-        lines.forEach((line, lIdx) => {
-          const trimmed = line.trim();
-          const bulletMatch = trimmed.match(/^[-*•]\s+(.*)$/);
-          if (bulletMatch) {
-            listItems.push(bulletMatch[1]);
-            return;
-          }
-          flushList(`ul-${bIdx}-${lIdx}`);
-          if (!trimmed) return;
-          const h3 = trimmed.match(/^###\s+(.*)$/);
-          const h2 = trimmed.match(/^##\s+(.*)$/);
-          if (h3) elements.push(<h4 key={lIdx} className="ag-h4">{renderInlineTokens(h3[1])}</h4>);
-          else if (h2) elements.push(<h3 key={lIdx} className="ag-h3">{renderInlineTokens(h2[1])}</h3>);
-          else elements.push(<p key={lIdx} className="ag-p">{renderInlineTokens(line)}</p>);
-        });
-        flushList(`ul-end-${bIdx}`);
-        return <React.Fragment key={bIdx}>{elements}</React.Fragment>;
-      })}
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} skipHtml components={{
+        a: ({href, children}) => <a href={href} onClick={e => { e.preventDefault(); if (href && /^https?:\/\//i.test(href)) window.dispatchEvent(new CustomEvent('aven:open-link', {detail: href})); }}>{children}</a>,
+        img: ({alt}) => <span>{alt || '[image]'}</span>,
+        pre: ({children}) => <CodeBlock>{children}</CodeBlock>,
+        table: ({children}) => <TableBlock>{children}</TableBlock>,
+      }}>{content}</ReactMarkdown>
       {streaming && <span className="stream-caret" />}
     </div>
   );
@@ -190,7 +164,8 @@ type StepItem =
 
 export type TimelineEntry =
   | { type: 'user'; msg: EnrichedMsg }
-  | { type: 'assistant'; id: string; content: string }
+  | { type: 'assistant'; id: string; content: string; interrupted?: boolean }
+  | { type: 'notice'; id: string; content: string }
   | { type: 'subagent'; id: string; objective: string; subagentId?: string; rawAction: string; observation?: string }
   | { type: 'activity-group'; id: string; steps: StepItem[]; totalMs: number; edits: Array<{ path: string; added: number; removed: number }> };
 
@@ -263,6 +238,11 @@ export function buildTimeline(messages: EnrichedMsg[]): TimelineEntry[] {
       continue;
     }
     if (m.role === 'action') {
+      if (/^(Exécution mise en pause|Reprise de la tâche|Reprise automatique après redémarrage)/.test(m.content)) {
+        flushGroup(m.id);
+        entries.push({ type: 'notice', id: m.id, content: m.content });
+        continue;
+      }
       const { name, args } = parseActionContent(m.content);
       const next = messages[i + 1]?.role === 'observation' ? messages[i + 1] : undefined;
       if (next) i++;
@@ -317,7 +297,7 @@ export function buildTimeline(messages: EnrichedMsg[]): TimelineEntry[] {
     }
     flushGroup(m.id);
     if (split.content) {
-      entries.push({ type: 'assistant', id: m.id, content: split.content });
+      entries.push({ type: 'assistant', id: m.id, content: split.content, interrupted: m.interrupted });
     }
   }
   flushGroup('tail');
@@ -596,16 +576,18 @@ function SingleStepView({ step }: { step: StepItem }) {
 export function TurnActivityGroup({
   group,
   isLive,
+  paused,
   planProgress,
   onReviewDiff,
 }: {
   group: Extract<TimelineEntry, { type: 'activity-group' }>;
   isLive: boolean;
+  paused?: boolean;
   planProgress?: { done: number; total: number };
   onReviewDiff: () => void;
 }) {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
-  const open = manualOpen !== null ? manualOpen : isLive;
+  const open = manualOpen !== null ? manualOpen : isLive || !!paused;
 
   const dur = formatDuration(group.totalMs);
   const stepCount = group.steps.length;

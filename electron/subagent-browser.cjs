@@ -2,11 +2,14 @@ const { inspectionScript } = require("./browser-inspection.cjs");
 const { WebContentsView, dialog } = require("electron");
 const { clickTarget } = require("./browser-actions.cjs");
 const { cursorScript } = require("./browser-cursor.cjs");
+const { assertOnline, searchUrl } = require("./network-policy.cjs");
 class SubagentBrowser {
-  constructor({ id, window, emit = () => {} }) {
+  constructor({ id, window, emit = () => {}, offline = () => false, searchEngine = () => 'google' }) {
     this.id = id;
     this.window = window;
     this.emit = emit;
+    this.offline = offline;
+    this.searchEngine = searchEngine;
     this.view = new WebContentsView({
       webPreferences: {
         partition: `persist:aven-subagent-${id}`,
@@ -49,6 +52,7 @@ class SubagentBrowser {
     const url = new URL(value);
     if (!["https:", "http:"].includes(url.protocol))
       throw Error("Adresse HTTP ou HTTPS requise");
+    assertOnline(this.offline(), url.href);
     return url.href;
   }
   async navigate(url) {
@@ -82,9 +86,7 @@ class SubagentBrowser {
   async call(name, args, signal) {
     if (name === "browser_navigate") return this.navigate(args.url);
     if (name === "browser_search")
-      return this.navigate(
-        "https://www.google.com/search?q=" + encodeURIComponent(args.query),
-      );
+      return this.navigate(searchUrl(args.query, this.searchEngine()));
     if (name === "browser_inspect") return this.inspect(args.offset);
     if (name === "browser_scroll") {
       const dir = String(args.direction || "down");

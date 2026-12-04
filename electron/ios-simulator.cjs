@@ -41,9 +41,13 @@ class NativeSimHid {
       const timer = setTimeout(() => {
         if (!settled) {
           settled = true;
+          child.kill();
           reject(Error('Initialisation HID simulateur expirée.'));
         }
       }, 6000);
+      child.on('error', error => {
+        if (!settled) { settled = true; clearTimeout(timer); reject(Error('Impossible de lancer le pont du simulateur : ' + error.message)); }
+      });
 
       child.stdout.on('data', chunk => {
         this.buf += chunk.toString('utf8');
@@ -64,7 +68,8 @@ class NativeSimHid {
             if (msg.id && this.pending.has(msg.id)) {
               const p = this.pending.get(msg.id);
               this.pending.delete(msg.id);
-              p.resolve(msg);
+              if (msg.ok === false) p.reject(Error(msg.error || 'Action du simulateur impossible.'));
+              else p.resolve(msg);
             }
           } catch {}
         }
@@ -157,12 +162,20 @@ async function resolveTargetUdid(udid) {
   throw Error('Aucun simulateur iOS disponible dans Xcode.');
 }
 
+const booting = new Map();
 async function bootDevice(udid) {
+  if (booting.has(udid)) return booting.get(udid);
+  const task = bootDeviceOnce(udid).finally(() => booting.delete(udid));
+  booting.set(udid, task);
+  return task;
+}
+async function bootDeviceOnce(udid) {
   try {
     await execFileAsync('/usr/bin/xcrun', ['simctl', 'boot', udid], { timeout: 25000 });
   } catch (e) {
     if (!/Unable to boot device in current state: Booted/i.test(String(e.stderr || e.message))) throw e;
   }
+  await execFileAsync('/usr/bin/xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 120000 });
   await hid.send({ action: 'reset' }).catch(() => {});
   return udid;
 }
@@ -175,14 +188,17 @@ async function shutdownDevice(udid) {
 
 async function captureFrame(udid) {
   const target = await resolveTargetUdid(udid);
-  const safeId = target.replace(/[^a-zA-Z0-9_-]/g, '');
-  const tmpFile = path.join(os.tmpdir(), `aven-sim-frame-${safeId}.jpg`);
-  await execFileAsync('/usr/bin/xcrun', ['simctl', 'io', target, 'screenshot', '--type=jpeg', tmpFile], {
-    timeout: 8000,
-    maxBuffer: 2 * 1024 * 1024,
-  });
-  const buf = await fs.readFile(tmpFile);
-  return { udid: target, dataUrl: 'data:image/jpeg;base64,' + buf.toString('base64') };
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'aven-sim-frame-'));
+  const file = path.join(dir, 'frame.jpg');
+  try {
+    await execFileAsync('/usr/bin/xcrun', ['simctl', 'io', target, 'screenshot', '--type=jpeg', file], { timeout: 8000, maxBuffer: 2 * 1024 * 1024 });
+    const data = await fs.readFile(file);
+    if (!data.length) throw Error('La capture du simulateur est vide.');
+    return { udid: target, dataUrl: 'data:image/jpeg;base64,' + data.toString('base64') };
+  } finally {
+    await fs.unlink(file).catch(() => {});
+    await fs.rmdir(dir).catch(() => {});
+  }
 }
 
 async function getAppearance(udid) {
@@ -212,23 +228,23 @@ async function pbCopy(udid, text) {
 
 async function tapNormalized(udid, nx, ny) {
   const target = await resolveTargetUdid(udid);
-  const x = Math.max(0.005, Math.min(0.995, Number(nx) || 0.5));
-  const y = Math.max(0.005, Math.min(0.995, Number(ny) || 0.5));
+  const x = Math.max(0.005, Math.min(0.995, Number.isFinite(Number(nx)) ? Number(nx) : 0.5));
+  const y = Math.max(0.005, Math.min(0.995, Number.isFinite(Number(ny)) ? Number(ny) : 0.5));
   const res = await hid.send({ action: 'tap', udid: target, x, y });
   return { ok: Boolean(res?.ok), udid: target, error: res?.error || '' };
 }
 
 async function touchNormalized(udid, phase, nx, ny) {
   const target = await resolveTargetUdid(udid);
-  const x = Math.max(0.005, Math.min(0.995, Number(nx) || 0.5));
-  const y = Math.max(0.005, Math.min(0.995, Number(ny) || 0.5));
+  const x = Math.max(0.005, Math.min(0.995, Number.isFinite(Number(nx)) ? Number(nx) : 0.5));
+  const y = Math.max(0.005, Math.min(0.995, Number.isFinite(Number(ny)) ? Number(ny) : 0.5));
   const res = await hid.send({ action: 'touch', udid: target, phase, x, y });
   return { ok: Boolean(res?.ok), udid: target, error: res?.error || '' };
 }
 
 async function swipeNormalized(udid, x1, y1, x2, y2, durationMs = 260) {
   const target = await resolveTargetUdid(udid);
-  const clamp = v => Math.max(0.005, Math.min(0.995, Number(v) || 0.5));
+  const clamp = v => Math.max(0.005, Math.min(0.995, Number.isFinite(Number(v)) ? Number(v) : 0.5));
   const res = await hid.send({
     action: 'swipe',
     udid: target,
@@ -365,7 +381,7 @@ const iosTools = [
   { type: 'function', function: { name: 'ios_build_and_run', description: 'Compile the selected Xcode project for iOS Simulator, install the .app, and launch it live in the embedded simulator.', parameters: { type: 'object', properties: { udid: { type: 'string' } } } } },
 ];
 
-function registerIosSimulator({ ipcMain, emit, projects }) {
+function registerIosSimulator({ ipcMain, emit, projects, offline = () => false }) {
   ipcMain.handle('sim:list', () => {
     hid.ensure().catch(() => {});
     return listDevices();
@@ -457,6 +473,7 @@ function registerIosSimulator({ ipcMain, emit, projects }) {
       return JSON.stringify(res);
     }
     if (name === 'ios_open_url') {
+      if (/^https?:/i.test(String(args.url))) require('./network-policy.cjs').assertOnline(offline(), String(args.url));
       const target = await resolveTargetUdid(args.udid);
       await execFileAsync('/usr/bin/xcrun', ['simctl', 'openurl', target, String(args.url)], { timeout: 10000 });
       return JSON.stringify({ ok: true, udid: target, url: args.url });
@@ -468,7 +485,7 @@ function registerIosSimulator({ ipcMain, emit, projects }) {
     throw Error('Outil iOS inconnu');
   }
 
-  return { iosTools, iosCall };
+  return { iosTools, iosCall, iosCapture: captureFrame };
 }
 
 module.exports = { registerIosSimulator };

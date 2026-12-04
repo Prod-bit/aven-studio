@@ -21,6 +21,10 @@ Une conversation peut démarrer sans projet ; le menu dans le composeur permet d
 
 Les tâches actives sont enregistrées par étapes. Après un redémarrage inattendu, les tâches actives sont reprises automatiquement par défaut ; une action dont le résultat est inconnu n'est pas rejouée automatiquement. Une tâche arrêtée volontairement reste en pause et peut être reprise manuellement. L'agent peut planifier une attente, qui reprend après un redémarrage, et rechercher ses observations archivées. L'exécution se met en pause si la même action est demandée plusieurs fois de suite sans progrès apparent. L'option de lancement à la connexion macOS est désactivée tant que l'utilisateur ne l'active pas. Ce mécanisme ne garantit pas une exécution ininterrompue sur plusieurs jours : l'application et l'ordinateur doivent être disponibles et la fenêtre de contexte du modèle est limitée.
 
+Dans **Paramètres → Général**, le mode hors ligne désactive les recherches web et les services Internet intégrés tout en conservant les projets, modèles et services locaux. L’accès à Internet est rétabli dès que cette option est désactivée. Les commandes autorisées dans le terminal conservent leurs propres accès.
+
+Dans **Paramètres → Apparence**, la taille du texte, le thème, l’opacité et l’image de fond sont configurables. Dans **Paramètres → Navigateur**, choisissez le moteur de recherche et le mode hors ligne. Les réponses affichent les titres, listes, tableaux et blocs de code ; les tableaux et le code peuvent être copiés séparément, et les blocs de code avec un langage indiqué bénéficient de la coloration syntaxique.
+
 L’interface propose des surfaces translucides en clair et sombre, et une image de fond locale configurable. Les sélecteurs de projet et de modèle sont intégrés à l’interface ; un projet peut être renommé sans renommer son dossier.
 
 Les onglets du navigateur principal utilisent un même profil local persistant ; chaque sous-agent dispose de son propre profil et de sa propre vue. Les cookies persistants survivent à la fermeture de l'application ; les cookies de session et la durée de connexion restent soumis aux règles des sites. Les données de conversation et le profil navigateur restent sur la machine.
@@ -42,7 +46,7 @@ Voir [les choix techniques](docs/architecture.md).
 
 ## Panneaux et contexte
 
-Le panneau latéral propose le navigateur, les fichiers du projet, un terminal interactif, le diff Git des fichiers suivis, les ressources, les sous-agents et une vue du simulateur iOS. Le terminal interactif dispose d’un shell propre au projet ; l’outil de commande autonome de l’agent est séparé et dépend de l’autorisation correspondante. Le simulateur nécessite les outils Apple installés.
+Le panneau latéral propose le navigateur, les fichiers du projet, un terminal interactif, le diff Git des fichiers suivis, les ressources, les sous-agents et une vue du simulateur iOS. Chaque nouvel onglet de terminal ouvre un shell indépendant associé au projet ; un clic molette sur son onglet ou celui d’une page le ferme. Le terminal interactif dispose d’un shell propre au projet ; l’outil de commande autonome de l’agent est séparé et dépend de l’autorisation correspondante. Le simulateur nécessite les outils Apple installés. L’agent principal peut en capturer l’écran et transmettre l’image à un modèle vision compatible ; les sous-agents peuvent utiliser les commandes du simulateur disponibles.
 
 Le trombone ajoute des extraits de fichiers texte, le contenu d'un dossier ou des images au contexte. Les textes sont limités à 5 000 caractères au total. L’analyse d’image nécessite un modèle local vision pris en charge par llama.cpp et son fichier `mmproj` compatible à côté du modèle, ou un modèle cloud compatible ; les images sont conservées dans l'historique local.
 

@@ -7,6 +7,11 @@ module.exports = function ({
   projectCall,
   projectTools,
   browserTools,
+  iosTools = [],
+  iosCall,
+  iosCapture,
+  canUseVision = async () => false,
+  offline = () => false,
   window,
   emit,
   ipcMain,
@@ -20,6 +25,8 @@ module.exports = function ({
       b = new SubagentBrowser({
         id: record.id,
         window,
+        offline,
+        searchEngine: () => state.settings?.searchEngine || 'google',
         emit: (value) => {
           record.browserUrl = value.url;
           emit("subagents:browser", value);
@@ -35,9 +42,7 @@ module.exports = function ({
     infer,
     emit: (value) => emit("subagents:update", value),
     createSession: async (record, signal) => {
-      const browser = browserFor(record);
-      if (record.browserUrl && !browser.view.webContents.getURL())
-        await browser.navigate(record.browserUrl);
+      const vision = await canUseVision(record.model, record.tier);
       const project = state.projects.find((p) => p.id === record.projectId);
       const allowed = [
         ...browserTools.filter((t) =>
@@ -49,13 +54,14 @@ module.exports = function ({
             "browser_type",
             "browser_scroll",
             "browser_press_enter",
-          ].includes(t.function.name),
+          ].includes(t.function.name) && (!offline() || t.function.name !== "browser_search"),
         ),
+        ...iosTools.filter(t => t.function.name !== 'ios_screenshot' || vision),
         ...(project
           ? projectTools.filter(
               (t) =>
-                state.settings?.allowCommands ||
-                t.function.name !== "project_run_command",
+                (state.settings?.allowCommands || t.function.name !== "project_run_command") &&
+                (!offline() || t.function.name !== "project_download_image"),
             )
           : []),
       ];
@@ -64,9 +70,15 @@ module.exports = function ({
         call: async (name, args) => {
           if (!allowed.some((t) => t.function.name === name))
             throw Error("Outil non autorisé");
-          return name.startsWith("browser_")
-            ? browser.call(name, args, signal)
-            : projectCall(project, name, args, signal);
+          if (name === 'ios_screenshot') return {imageUrl: await iosCapture(args.udid)};
+          if (name.startsWith('ios_')) return iosCall(project, name, args);
+          if (name.startsWith("browser_")) {
+            const browser = browserFor(record);
+            if (record.browserUrl && !browser.view.webContents.getURL() && name !== 'browser_navigate' && name !== 'browser_search')
+              await browser.navigate(record.browserUrl).catch(() => {});
+            return browser.call(name, args, signal);
+          }
+          return projectCall(project, name, args, signal);
         },
       };
     },

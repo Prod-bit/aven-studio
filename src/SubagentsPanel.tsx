@@ -10,6 +10,7 @@ export function SubagentsPanel({ parentId, model, obscured }: { parentId: string
   const [showBrowser, setShowBrowser] = useState(false);
   const [progress, setProgress] = useState<Record<string, { text?: string; phase?: string; effectiveModel?: string }>>({});
   const viewport = useRef<HTMLDivElement>(null);
+  const lastBrowserAction = useRef('');
   const visible = tasks.filter(t => t.parentId === parentId);
   const task = visible.find(t => t.id === selected) || visible[0];
   const selectedTaskId = task?.id || '';
@@ -50,7 +51,18 @@ export function SubagentsPanel({ parentId, model, obscured }: { parentId: string
     setSelected('');
     setShowBrowser(false);
     setObjective('');
+    lastBrowserAction.current = '';
   }, [parentId]);
+
+  useEffect(() => {
+    const active = tasks.find(t => t.parentId === parentId && t.status === 'running' && t.pending?.name?.startsWith('browser_'));
+    if (!active) return;
+    const key = `${active.id}:${active.pending?.name}:${active.events.length}`;
+    if (lastBrowserAction.current === key) return;
+    lastBrowserAction.current = key;
+    setSelected(active.id);
+    setShowBrowser(true);
+  }, [tasks, parentId]);
 
   const statusLabels: Record<string, string> = { queued: 'En attente', running: 'En cours', stopping: 'Arrêt en cours', paused: 'En pause', failed: 'Échec', interrupted: 'Interrompu', completed: 'Terminé' };
 
@@ -122,7 +134,7 @@ export function SubagentsPanel({ parentId, model, obscured }: { parentId: string
             <span title={progress[task.id]?.effectiveModel || task.model}>Modèle : {(progress[task.id]?.effectiveModel || task.model)?.split('/').pop()?.split('::').pop() || 'inconnu'}</span>
           </div>
           {showBrowser ? (
-            <div className="subagent-viewport" ref={viewport} />
+            <><div className="subagent-browser-status">{task.pending?.name?.startsWith('browser_') ? describeSubagentEvent({kind: 'action', name: task.pending.name}).label : 'Vue du navigateur du sous-agent'}</div><div className="subagent-viewport" ref={viewport} /></>
           ) : (
             <div className="subagent-events">
               {task.events.reduce<Array<{ action: any; result?: any }>>((acc, ev) => {

@@ -7,7 +7,7 @@ npm run package:mac
 source_app="$(pwd)/release/mac-arm64/Aven Studio.app"
 target_app="/Applications/Aven Studio.app"
 staged_app="/Applications/.Aven Studio installation $$.app"
-backup_app="/Applications/Aven Studio - sauvegarde $(date +%Y%m%d-%H%M%S)-$$.app"
+previous_app="/Applications/.Aven Studio remplacement $$.app"
 ditto "$source_app" "$staged_app"
 
 was_open=0
@@ -24,12 +24,17 @@ if pgrep -f '^/Applications/Aven Studio.app/Contents/MacOS/Aven Studio' >/dev/nu
     exit 1
   fi
 fi
-if [ -e "$target_app" ]; then mv "$target_app" "$backup_app"; fi
+if [ -e "$target_app" ]; then mv "$target_app" "$previous_app"; fi
 if ! mv "$staged_app" "$target_app"; then
-  if [ -e "$backup_app" ]; then mv "$backup_app" "$target_app"; fi
+  if [ -e "$previous_app" ]; then mv "$previous_app" "$target_app"; fi
   exit 1
 fi
 touch "$target_app"
+if [ -e "$previous_app" ]; then
+  python3 - "$previous_app" <<'PY'
+import shutil, sys
+shutil.rmtree(sys.argv[1])
+PY
+fi
 if [ "$was_open" -eq 1 ]; then open -g -a "$target_app" || open -a "$target_app" || true; fi
 echo "Application mise à jour : $target_app"
-[ ! -e "$backup_app" ] || echo "Version précédente conservée : $backup_app"
