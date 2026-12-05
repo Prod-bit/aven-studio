@@ -11,7 +11,8 @@ try {
   try { $hash = [BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($stream)).Replace('-', '').ToLowerInvariant() } finally { $stream.Dispose() }
   if ($hash -ne $expected) { throw 'Checksum llama.cpp invalide.' }
   $extracted = Join-Path $temp 'extracted'
-  Expand-Archive $zip -DestinationPath $extracted
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extracted)
   $server = Get-ChildItem $extracted -Filter llama-server.exe -Recurse | Select-Object -First 1
   if (-not $server) { throw 'llama-server.exe absent de l’archive.' }
   New-Item -ItemType Directory -Force -Path $destination | Out-Null
