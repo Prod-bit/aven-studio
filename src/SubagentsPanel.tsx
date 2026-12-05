@@ -151,7 +151,7 @@ export function SubagentsPanel({ parentId, model, obscured }: { parentId: string
                   <details key={i} className="ag-sub-detail">
                     <summary className="ag-step-row">
                       <span className="ag-subagent-badge">{desc.icon}</span>
-                      <span className="ag-step-verb">{desc.label}</span>
+                      <span className="ag-step-verb">{pair.result?.content?.startsWith('Action interrompue')?'Interrompu · résultat inconnu · ':''}{desc.label}</span>
                       {dur && <span className="ag-step-dur">{dur}</span>}
                       {pair.result?.content && <ChevronRight size={12} className="ag-chevron" />}
                     </summary>

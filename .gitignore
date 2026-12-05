@@ -16,3 +16,4 @@ scripts/visual-check.cjs
 scripts/agent-check.cjs
 
 vendor/voice/
+vendor/computer/

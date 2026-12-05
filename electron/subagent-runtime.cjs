@@ -97,10 +97,16 @@ class SubagentRuntime {
     }
     r.pending = null;
   }
+  recordUnknownAction(r) {
+    if (r.pending && r.events?.at(-1)?.kind === 'action') {
+      r.events.push({kind:'result',content:'Action interrompue : résultat inconnu. Vérifiez l’état avant de la répéter.',at:Date.now()});
+    }
+  }
   async restore() {
     for (const r of this.records) {
       if (["running", "queued", "stopping"].includes(r.status)) {
         r.status = "interrupted";
+        this.recordUnknownAction(r);
         this.reconcile(r);
       }
     }
@@ -254,6 +260,7 @@ class SubagentRuntime {
       await this.publish(r);
     } catch (e) {
       r.status = signal.aborted ? "paused" : "failed";
+      if (signal.aborted) this.recordUnknownAction(r);
       if (!signal.aborted) r.error = e.message;
       await this.publish(r);
     } finally {

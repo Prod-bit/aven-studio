@@ -8,7 +8,8 @@ module.exports = function ({ ipcMain, app, projects, emit }) {
     if (typeof id !== 'string' || !id || id.length > 200) throw Error('Identifiant de terminal invalide');
     const project = projects().find(p => p.id === projectId); if (!project) throw Error('Sélectionnez un projet');
     if (sessions.has(id)) { const s = get(id); if (s.projectId !== projectId) throw Error('Ce terminal appartient à un autre projet'); return { buffer: s.buffer }; }
-    const child = pty.spawn(process.env.SHELL || '/bin/zsh', ['-l'], { name:'xterm-256color', cols:80, rows:24, cwd:project.path, env:{...process.env, TERM:'xterm-256color'} });
+    const windows = process.platform === 'win32';
+    const child = pty.spawn(windows ? (process.env.ComSpec || 'cmd.exe') : (process.env.SHELL || '/bin/zsh'), windows ? [] : ['-l'], { name:'xterm-256color', cols:80, rows:24, cwd:project.path, env:{...process.env, TERM:'xterm-256color'} });
     const session = { child, projectId, buffer:'', startedAt:Date.now() }; sessions.set(id, session);
     child.onData(data => { session.buffer = (session.buffer + data).slice(-200000); emit('pty:data', {id, data}); });
     child.onExit(({exitCode}) => { if (sessions.get(id) === session) sessions.delete(id); emit('pty:data', {id, data:`\r\n[Terminal fermé : ${exitCode}]\r\n`}); });

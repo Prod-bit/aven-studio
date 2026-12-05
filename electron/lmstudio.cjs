@@ -21,7 +21,7 @@ function createLMStudio({ home, notify }) {
       const entries = JSON.parse(await command(['ls', '--json']) || '[]');
       const models = entries.filter(m => m.type === 'llm' && m.modelKey && m.format !== 'gguf').map(m => ({
         name: m.displayName || m.modelKey, path: toRef(m.modelKey), size: Number(m.sizeBytes) || 0,
-        owned: false, localService: 'LM Studio / Bionic', format: m.format === 'safetensors' ? 'MLX' : m.format,
+        owned: false, localService: 'LM Studio', format: m.format === 'safetensors' ? 'MLX' : m.format,
         vision: !!m.vision, contextLimit: Number(m.maxContextLength) || 0,
       }));
       catalog = new Map(models.map(m => [m.path, m]));

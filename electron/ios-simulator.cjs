@@ -48,6 +48,11 @@ class NativeSimHid {
       child.on('error', error => {
         if (!settled) { settled = true; clearTimeout(timer); reject(Error('Impossible de lancer le pont du simulateur : ' + error.message)); }
       });
+      child.stdin.on('error', () => {
+        // A closed pipe must not crash the Electron main process. The exit handler
+        // rejects any outstanding requests and the next action starts a new bridge.
+        if (!child.killed) child.kill();
+      });
 
       child.stdout.on('data', chunk => {
         this.buf += chunk.toString('utf8');
@@ -62,7 +67,10 @@ class NativeSimHid {
               settled = true;
               clearTimeout(timer);
               if (msg.ready) resolve();
-              else reject(Error(msg.error || 'HID simulateur indisponible.'));
+              else {
+                reject(Error(msg.error || 'HID simulateur indisponible.'));
+                child.kill();
+              }
               continue;
             }
             if (msg.id && this.pending.has(msg.id)) {
@@ -83,7 +91,7 @@ class NativeSimHid {
         }
         for (const p of this.pending.values()) p.reject(Error('Pont HID interrompu'));
         this.pending.clear();
-        this.proc = null;
+        if (this.proc === child) this.proc = null;
       });
     });
     return this.readyPromise;

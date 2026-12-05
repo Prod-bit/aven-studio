@@ -8,9 +8,10 @@
     "dev": "vite --host 127.0.0.1",
     "start": "electron .",
     "build": "tsc --noEmit && vite build && node scripts/write-build-meta.cjs",
-    "app": "sh scripts/prepare-voice.sh && npm run build && electron .",
-    "package:mac": "sh scripts/prepare-engine.sh && sh scripts/prepare-voice.sh && npm run build && electron-builder --mac dir --arm64",
-    "install:mac": "sh scripts/install-mac.sh"
+    "app": "sh scripts/prepare-voice.sh && sh scripts/prepare-computer.sh && npm run build && electron .",
+    "package:mac": "sh scripts/prepare-engine.sh && sh scripts/prepare-voice.sh && sh scripts/prepare-computer.sh && npm run build && electron-builder --mac dir --arm64",
+    "install:mac": "sh scripts/install-mac.sh",
+    "package:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-engine-windows.ps1 && npm run build && electron-builder --win nsis --x64"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -56,10 +57,6 @@
       {
         "from": "vendor/llama",
         "to": "llama"
-      },
-      {
-        "from": "vendor/voice",
-        "to": "voice"
       }
     ],
     "mac": {
@@ -72,7 +69,32 @@
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Aven utilise le microphone pour la dictée locale.",
         "NSSpeechRecognitionUsageDescription": "Aven transcrit votre dictée localement sur cet appareil."
-      }
+      },
+      "extraResources": [
+        {
+          "from": "vendor/voice",
+          "to": "voice"
+        },
+        {
+          "from": "vendor/computer",
+          "to": "computer"
+        }
+      ]
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
     }
   }
 }

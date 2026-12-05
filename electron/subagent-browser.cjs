@@ -1,6 +1,6 @@
-const { inspectionScript } = require("./browser-inspection.cjs");
+const { inspectionScript, assertTarget } = require("./browser-inspection.cjs");
 const { WebContentsView, dialog } = require("electron");
-const { clickTarget } = require("./browser-actions.cjs");
+const { clickTarget, fillTarget } = require("./browser-actions.cjs");
 const { cursorScript } = require("./browser-cursor.cjs");
 const { assertOnline, searchUrl } = require("./network-policy.cjs");
 class SubagentBrowser {
@@ -55,8 +55,13 @@ class SubagentBrowser {
     assertOnline(this.offline(), url.href);
     return url.href;
   }
-  async navigate(url) {
-    await this.view.webContents.loadURL(this.url(url));
+  async navigate(url, signal) {
+    if(signal?.aborted)throw Error('Navigation arrêtée.');
+    const contents=this.view.webContents;
+    const abort=()=>{if(!contents.isDestroyed())contents.stop()};
+    signal?.addEventListener('abort',abort,{once:true});
+    try { await contents.loadURL(this.url(url)); if(signal?.aborted)throw Error('Navigation arrêtée.'); }
+    finally {signal?.removeEventListener('abort',abort)}
     return this.inspect();
   }
   eval(code) {
@@ -64,12 +69,13 @@ class SubagentBrowser {
       { code },
     ]);
   }
-  async inspect(offset = 0) {
+  async inspect(offset = 0, elementsOffset = 0) {
     offset = Math.max(0, Math.min(1000000, Number(offset) || 0));
     const out = await this.eval(
       inspectionScript({
         targetKey: "__avenTargets",
         offset,
+        elementsOffset: Math.max(0, Math.min(3000, Number(elementsOffset) || 0)),
         limit: 80,
         textLimit: 9000,
       }),
@@ -84,10 +90,10 @@ class SubagentBrowser {
     return out;
   }
   async call(name, args, signal) {
-    if (name === "browser_navigate") return this.navigate(args.url);
+    if (name === "browser_navigate") return this.navigate(args.url, signal);
     if (name === "browser_search")
-      return this.navigate(searchUrl(args.query, this.searchEngine()));
-    if (name === "browser_inspect") return this.inspect(args.offset);
+      return this.navigate(searchUrl(args.query, this.searchEngine()), signal);
+    if (name === "browser_inspect") return this.inspect(args.offset, args.elements_offset);
     if (name === "browser_scroll") {
       const dir = String(args.direction || "down");
       const amt = Math.max(120, Math.min(2000, Number(args.amount) || 600));
@@ -122,6 +128,7 @@ class SubagentBrowser {
     }
     if (!Number.isInteger(args.index) || args.index < 0 || args.index >= 80)
       throw Error("Index invalide");
+    await assertTarget(code => this.eval(code), "__avenTargets", args.index);
     const rect = await this.eval(
       `(()=>{const e=window.__avenTargets?.[${args.index}];if(!e||!e.isConnected)return null;e.scrollIntoView({block:'center',behavior:'instant'});const r=e.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height}})()`,
     );
@@ -148,11 +155,7 @@ class SubagentBrowser {
         signal,
       });
     if (name === "browser_type") {
-      if (typeof args.text !== "string" || args.text.length > 10000)
-        throw Error("Texte invalide");
-      return this.eval(
-        `(()=>{const e=window.__avenTargets?.[${args.index}];if(!e||!e.isConnected||!['INPUT','TEXTAREA'].includes(e.tagName))throw Error('Champ introuvable : inspectez la page à nouveau.');if(e.type==='password'||e.autocomplete?.includes('cc-'))throw Error('Saisie sensible réservée à l’utilisateur.');e.focus();const p=e.tagName==='INPUT'?HTMLInputElement.prototype:HTMLTextAreaElement.prototype;Object.getOwnPropertyDescriptor(p,'value').set.call(e,${JSON.stringify(args.text)});e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return 'Champ renseigné.'})()`,
-      );
+      return fillTarget({evaluate:code=>this.eval(code),targetKey:'__avenTargets',index:args.index,text:args.text,signal});
     }
     throw Error("Outil navigateur inconnu");
   }

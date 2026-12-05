@@ -36,6 +36,7 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
   const [typeText, setTypeText] = useState('');
   const [dragging, setDragging] = useState(false);
   const [cursor, setCursor] = useState<CursorEvent | null>(null);
+  const [frameError, setFrameError] = useState('');
 
   const screenRef = useRef<HTMLDivElement>(null);
   const activeUdidRef = useRef('');
@@ -45,6 +46,7 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
   const wheelTimerRef = useRef<any>(null);
   const wheelAccRef = useRef({ dx: 0, dy: 0, x: 0.5, y: 0.5 });
   const toastTimerRef = useRef<any>(null);
+  const captureFailuresRef = useRef(0);
 
   const flashToast = (msg: string, ms = 3200) => {
     setToast(msg);
@@ -54,16 +56,27 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
 
   const captureOnce = async (udidOverride?: string) => {
     const target = udidOverride || activeUdidRef.current;
-    if (!target || frameBusyRef.current) return;
+    if (!target || frameBusyRef.current) return null;
     frameBusyRef.current = true;
     try {
       const res = await window.aven.simFrame(target);
       if (res?.dataUrl && activeUdidRef.current === target) {
         setFrame(res.dataUrl);
         setLoading(false);
+        captureFailuresRef.current = 0;
+        setFrameError('');
+        return true;
       }
-    } catch {
-      // ignore transient screenshot errors while booting
+      if (activeUdidRef.current === target) throw Error('Capture vide');
+      return null;
+    } catch (e: any) {
+      if (activeUdidRef.current !== target) return null;
+      captureFailuresRef.current++;
+      if (captureFailuresRef.current >= 3) {
+        setLoading(false);
+        setFrameError('Le simulateur ne transmet plus son écran. Vérifiez qu’il est démarré, puis réessayez.');
+      }
+      return false;
     } finally {
       frameBusyRef.current = false;
     }
@@ -114,6 +127,8 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
     return () => {
       off();
       window.removeEventListener('pointerdown', closeMenus);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (wheelTimerRef.current) clearTimeout(wheelTimerRef.current);
     };
   }, []);
 
@@ -127,14 +142,21 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
     activeUdidRef.current = selectedUdid;
     if (!selectedUdid) return;
     let alive = true;
-    const tick = () => {
-      if (alive) captureOnce(selectedUdid);
+    captureFailuresRef.current = 0;
+    setFrameError('');
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      if (!alive) return;
+      if (document.hidden) { timer = setTimeout(tick, 1500); return; }
+      const result = await captureOnce(selectedUdid);
+      if (!alive) return;
+      const delay = result === false ? Math.min(5000, 500 * 2 ** Math.min(captureFailuresRef.current, 3)) : 100;
+      timer = setTimeout(tick, delay);
     };
     tick();
-    const interval = setInterval(tick, 320);
     return () => {
       alive = false;
-      clearInterval(interval);
+      clearTimeout(timer);
     };
   }, [selectedUdid]);
 
@@ -211,7 +233,7 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
           durationMs: 220,
         })
         .then(() => setTimeout(() => captureOnce(), 180))
-        .catch(() => {});
+        .catch((e: Error) => flashToast(e.message || 'Défilement impossible', 4000));
     }, 65);
   };
 
@@ -446,6 +468,8 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
         </div>
       )}
 
+      {frameError && <div className="sim-connection-error" role="status"><span>{frameError}</span><button type="button" onClick={()=>{setFrameError('');captureFailuresRef.current=0;setLoading(true);loadDevices();}}>Réessayer</button></div>}
+
       <div className="sim-stage">
         {loading && !frame ? (
           <div className="sim-empty">
@@ -506,9 +530,13 @@ export function SimulatorPanel({ projectId }: { projectId: string }) {
           onSubmit={async e => {
             e.preventDefault();
             if (!typeText.trim()) return;
-            await window.aven.simType({ udid: selectedUdid || 'booted', text: typeText }).catch(() => {});
-            setTypeText('');
-            setTimeout(() => captureOnce(), 200);
+            try {
+              await window.aven.simType({ udid: selectedUdid || 'booted', text: typeText });
+              setTypeText('');
+              setTimeout(() => captureOnce(), 200);
+            } catch (error: any) {
+              flashToast(error.message || 'Saisie impossible', 4000);
+            }
           }}
         >
           <input autoFocus value={typeText} onChange={e => setTypeText(e.target.value)} placeholder="Saisir du texte sur l’iPhone…" />

@@ -35,6 +35,9 @@ export type EnrichedMsg = {
   lineCount?: number;
   subagentId?: string;
   interrupted?: boolean;
+  originalLength?: number;
+  liveOutput?: string;
+  liveOmitted?: number;
 };
 
 export type SubagentRecord = {
@@ -157,6 +160,10 @@ type StepItem =
       args: any;
       rawAction: string;
       observation?: string;
+      originalLength?: number;
+      liveOutput?: string;
+      liveOmitted?: number;
+      interrupted?: boolean;
       durationMs?: number;
       lineCount?: number;
       diffStats?: { path: string; added: number; removed: number };
@@ -269,8 +276,8 @@ export function buildTimeline(messages: EnrichedMsg[]): TimelineEntry[] {
       }
       const diffStats =
         name === 'project_write' || name === 'project_edit'
-          ? parseDiffFromObservation(next?.content, args.path) || (args.path ? { path: String(args.path), added: 0, removed: 0 } : undefined)
-          : name === 'project_download_image' && args.path && !next?.content?.startsWith('Erreur')
+          ? parseDiffFromObservation(next?.content, args.path)
+          : name === 'project_download_image' && args.path && next?.content && !next.content.startsWith('Erreur')
           ? { path: String(args.path), added: 1, removed: 0 }
           : undefined;
       const lineCount = m.lineCount || (name === 'project_read' && next?.content && !next.content.startsWith('Erreur') ? next.content.split('\n').length : undefined);
@@ -281,6 +288,10 @@ export function buildTimeline(messages: EnrichedMsg[]): TimelineEntry[] {
         args,
         rawAction: m.content,
         observation: next?.content,
+        originalLength: next?.originalLength,
+        liveOutput: m.liveOutput,
+        liveOmitted: m.liveOmitted,
+        interrupted: next?.interrupted,
         durationMs: m.durationMs || next?.durationMs,
         lineCount,
         diffStats,
@@ -338,13 +349,15 @@ export function describeSubagentEvent(ev: { kind: string; name?: string; args?: 
 }
 
 function SingleStepView({ step }: { step: StepItem }) {
-  const [open, setOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState<boolean|null>(null);
+  const open = manualOpen ?? (step.kind === 'tool' && !!step.liveOutput);
+  const [detailLimit, setDetailLimit] = useState(4000);
 
   if (step.kind === 'thinking') {
     const dur = formatDuration(step.durationMs);
     return (
       <div className="ag-step-item">
-        <button type="button" className="ag-step-row" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <button type="button" className="ag-step-row" onClick={() => setManualOpen(!open)} aria-expanded={open}>
           <span className="ag-step-verb">Réflexion{dur ? ` pendant ${dur}` : ''}</span>
           <ChevronRight size={12} className={'ag-chevron ' + (open ? 'open' : '')} />
         </button>
@@ -354,6 +367,8 @@ function SingleStepView({ step }: { step: StepItem }) {
   }
 
   const { name, args, observation, durationMs, lineCount, diffStats } = step;
+  let commandResult: {output?:string;interrupted?:boolean;timedOut?:boolean;exitCode?:number|null;warning?:string;omittedCharacters?:number}|null=null;
+  if(name==='project_run_command'&&observation){try{commandResult=JSON.parse(observation)}catch{}}
   const dur = formatDuration(durationMs);
   const hasDetail = Boolean(observation || step.rawAction);
 
@@ -362,16 +377,24 @@ function SingleStepView({ step }: { step: StepItem }) {
     case 'project_read':
       headerContent = (
         <>
-          <span className="ag-step-verb">Analysé</span>
+          <span className="ag-step-verb">{step.interrupted ? 'Lecture interrompue' : observation?.startsWith('Erreur') ? 'Lecture impossible' : observation ? 'Analysé' : 'Lecture en cours ou résultat inconnu'}</span>
           <FileChip path={String(args.path || 'fichier')} suffix={lineCount ? `#L1-${lineCount}` : undefined} />
         </>
       );
+      break;
+    case 'computer_inspect':
+    case 'computer_screenshot':
+    case 'computer_click':
+    case 'computer_scroll':
+    case 'computer_type':
+    case 'computer_key':
+      headerContent = <><Globe size={13} className="ag-row-icon" /><span className="ag-step-verb">{{computer_inspect:'Inspection de l’ordinateur',computer_screenshot:'Capture de l’écran',computer_click:'Clic sur l’écran',computer_scroll:'Défilement de l’écran',computer_type:'Saisie sur l’ordinateur',computer_key:'Touche du clavier'}[name]}{step.interrupted?' · résultat inconnu':observation?.startsWith('Erreur')?' · refusé ou impossible':observation?' · terminé':' · en cours ou résultat inconnu'}</span></>;
       break;
     case 'project_write':
     case 'project_edit':
       headerContent = (
         <>
-          <span className="ag-step-verb">Modifié</span>
+          <span className="ag-step-verb">{diffStats ? 'Modifié' : observation?.startsWith('Erreur') ? 'Modification impossible' : 'Modification en cours ou résultat inconnu'}</span>
           <FileChip path={String(args.path || diffStats?.path || 'fichier')} />
           {diffStats && (diffStats.added > 0 || diffStats.removed > 0) && (
             <span className="ag-diff-counts">
@@ -455,7 +478,7 @@ function SingleStepView({ step }: { step: StepItem }) {
     case 'project_run_command':
       headerContent = (
         <>
-          <span className="ag-step-verb">Exécuté</span>
+          <span className="ag-step-verb">{step.interrupted ? 'Commande interrompue · résultat inconnu' : observation?.startsWith('Erreur') ? 'Commande impossible' : commandResult?.interrupted ? 'Commande interrompue' : commandResult?.timedOut ? 'Commande expirée' : observation ? 'Commande exécutée' : 'Commande en cours ou résultat inconnu'}</span>
           <span className="ag-step-target mono">{String(args.command || '').slice(0, 64)}</span>
           {dur && <span className="ag-step-dur">{dur}</span>}
         </>
@@ -473,7 +496,7 @@ function SingleStepView({ step }: { step: StepItem }) {
       headerContent = (
         <>
           <Globe size={13} className="ag-row-icon" />
-          <span className="ag-step-verb">Ouvert {String(args.url || '').replace(/^https?:\/\//, '').slice(0, 56)}</span>
+          <span className="ag-step-verb">{step.interrupted?'Navigation interrompue · résultat inconnu':'Ouvert'} {String(args.url || '').replace(/^https?:\/\//, '').slice(0, 56)}</span>
         </>
       );
       break;
@@ -489,7 +512,7 @@ function SingleStepView({ step }: { step: StepItem }) {
       headerContent = (
         <>
           <Globe size={13} className="ag-row-icon" />
-          <span className="ag-step-verb">Cliqué dans la page (élément #{args.index ?? 0})</span>
+          <span className="ag-step-verb">{step.interrupted?'Clic interrompu · résultat inconnu':'Cliqué dans la page'} (élément #{args.index ?? 0})</span>
         </>
       );
       break;
@@ -497,7 +520,7 @@ function SingleStepView({ step }: { step: StepItem }) {
       headerContent = (
         <>
           <Globe size={13} className="ag-row-icon" />
-          <span className="ag-step-verb">Saisi « {String(args.text || '').slice(0, 36)} »</span>
+          <span className="ag-step-verb">{step.interrupted?'Saisie interrompue · résultat inconnu':'Saisi'} « {String(args.text || '').slice(0, 36)} »</span>
         </>
       );
       break;
@@ -546,6 +569,9 @@ function SingleStepView({ step }: { step: StepItem }) {
         </>
       );
       break;
+    case 'task_read_result':
+      headerContent = <><FileText size={13} className="ag-row-icon" /><span className="ag-step-verb">Lecture de la suite d’un résultat</span></>;
+      break;
     default:
       headerContent = (
         <>
@@ -560,15 +586,20 @@ function SingleStepView({ step }: { step: StepItem }) {
       <button
         type="button"
         className="ag-step-row"
-        onClick={() => hasDetail && setOpen(!open)}
+        onClick={() => hasDetail && setManualOpen(!open)}
         aria-expanded={open}
       >
         {headerContent}
         {hasDetail && <ChevronRight size={12} className={'ag-chevron ' + (open ? 'open' : '')} />}
       </button>
-      {open && hasDetail && (
-        <pre className="ag-step-detail">{observation || step.rawAction}</pre>
-      )}
+      {open && hasDetail && (() => {
+        const detail = commandResult ? `${commandResult.output||''}${commandResult.omittedCharacters?`\n[${commandResult.omittedCharacters} caractères précédents omis]`:''}${commandResult.warning?`\n${commandResult.warning}`:`\nCode de sortie : ${commandResult.exitCode ?? 'inconnu'}`}` : observation || (step.liveOutput ? `${step.liveOmitted?`[${step.liveOmitted} caractères précédents omis]\n`:''}${step.liveOutput}` : step.rawAction);
+        const total = step.originalLength || detail.length;
+        return <div><pre className="ag-step-detail">{detail.slice(0, detailLimit)}</pre>
+          {detailLimit < detail.length && <button type="button" className="text-button" onClick={() => setDetailLimit(n => n + 12000)}>Afficher la suite · {Math.max(0, detail.length - detailLimit).toLocaleString('fr-FR')} caractères restants</button>}
+          {total > detail.length && <div className="ag-partial-label">Résultat tronqué à l’enregistrement : {detail.length.toLocaleString('fr-FR')} caractères conservés sur {total.toLocaleString('fr-FR')}.</div>}
+        </div>;
+      })()}
     </div>
   );
 }
