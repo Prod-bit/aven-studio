@@ -2,7 +2,9 @@ const {spawn}=require('node:child_process');
 const path=require('node:path');
 function createComputerUse({app,screen,desktopCapturer,dialog,window,emit=()=>{},nativeCall}) {
   let session=null;
-  const helper=()=>app.isPackaged?path.join(process.resourcesPath,'computer','aven-computer'):path.join(app.getAppPath(),'vendor','computer','aven-computer');
+  // AVEN_COMPUTER_HELPER replaces the native bridge in development builds only
+  // (used by UI tests, which cannot grant macOS Accessibility to Electron).
+  const helper=()=>app.isPackaged?path.join(process.resourcesPath,'computer','aven-computer'):(process.env.AVEN_COMPUTER_HELPER||path.join(app.getAppPath(),'vendor','computer','aven-computer'));
   function callNative(payload,signal) {
     if(nativeCall)return nativeCall(payload,signal);
     return new Promise((resolve,reject)=>{

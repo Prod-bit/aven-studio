@@ -8,6 +8,7 @@ class SubagentRuntime {
     createSession,
     emit = () => {},
     maxConcurrent = 6,
+    maxSteps = 80,
   }) {
     Object.assign(this, {
       records,
@@ -16,6 +17,7 @@ class SubagentRuntime {
       createSession,
       emit,
       maxConcurrent,
+      maxSteps,
     });
     this.active = new Map();
     this.jobs = new Map();
@@ -173,7 +175,17 @@ class SubagentRuntime {
       r.status = "running";
       await this.publish(r);
       session = await this.createSession(r, signal);
+      // Bound each execution so a looping child cannot spend tokens forever;
+      // a manual resume grants a fresh budget.
+      let turns = 0;
       while (!signal.aborted) {
+        if (++turns > this.maxSteps) {
+          r.status = "paused";
+          r.error = `Limite de ${this.maxSteps} étapes atteinte. Reprenez le sous-agent pour continuer.`;
+          r.events.push({ kind: "result", content: r.error, durationMs: 0, at: Date.now() });
+          await this.publish(r);
+          return;
+        }
         const response = await this.infer({
           model: r.model,
           effort: r.effort,

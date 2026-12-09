@@ -121,7 +121,7 @@ async function discoverModels({ provider, apiKey, baseUrl }) {
     const headers =
       cfg.protocol === 'anthropic'
         ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
-        : { Authorization: `Bearer ${apiKey}` };
+        : (apiKey ? { Authorization: `Bearer ${apiKey}` } : {});
     const r = await fetch(`${root}/models`, { headers, signal: AbortSignal.timeout(12000) });
     if (!r.ok) {
       if (r.status === 401 || r.status === 403) throw Error(`Clé API refusée (${r.status}). Vérifiez votre clé.`);
@@ -320,7 +320,7 @@ async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools,
         ? { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }
         : {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
+            ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
             ...(provider === 'openrouter' ? { 'HTTP-Referer': 'https://aven.studio', 'X-Title': 'Aven Studio' } : {}),
           };
     const isReasoningModel = /^(o1|o3|o4|gpt-5)|gemini-2\.5|deepseek-r1|qwq|grok-3-mini/i.test(modelId || '');
@@ -366,7 +366,7 @@ async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools,
     if (response.status === 401 || response.status === 403) {
       throw Object.assign(Error(`Clé API ${cfg.label} invalide ou refusée (${response.status}).`), { permanent: true });
     }
-    if (/context|token|too long|exceed|maximum/i.test(detail) || response.status === 413) {
+    if (/context[_ ]?(length|window|limit)|maximum context|too many tokens|prompt is too long|input is too long|reduce the length|exceeds? (the )?(context|token limit)/i.test(detail) || response.status === 413) {
       throw Object.assign(Error(`Contexte saturé (${response.status}) : ${detail.slice(0, 220)}`), { needsCompaction: true });
     }
     if ((response.status === 429 || response.status >= 500) && attempt < 3) {
