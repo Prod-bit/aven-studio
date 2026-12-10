@@ -15,7 +15,7 @@ const PROVIDERS = {
     baseUrl: 'https://api.anthropic.com/v1',
     protocol: 'anthropic',
     defaultContext: 200000,
-    fallbackModels: ['claude-sonnet-4-20250514', 'claude-opus-4-20250514', 'claude-3-7-sonnet-20250219', 'claude-3-5-haiku-20241022'],
+    fallbackModels: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
   },
   gemini: {
     id: 'gemini',
@@ -100,6 +100,7 @@ function estimateModelContext(providerId, modelId) {
   const m = String(modelId || '').toLowerCase();
   if (/gemini-2|gemini-1\.5/.test(m)) return 1048576;
   if (/gpt-4\.1/.test(m)) return 1047576;
+  if (/claude-(opus|sonnet|haiku)-5|claude-(fable|mythos)|claude-opus-4-[678]|claude-sonnet-4-6/.test(m)) return 1000000;
   if (/claude/.test(m)) return 200000;
   if (/o3|o4|gpt-5|gpt-4o/.test(m)) return 200000;
   if (/grok|deepseek|mistral|llama-3|qwen/.test(m)) return 131072;
@@ -178,7 +179,7 @@ function toAnthropicPayload(modelId, messages, tools, effort = 'medium') {
       continue;
     }
     if (m.role === 'assistant') {
-      const blocks = [];
+      const blocks = Array.isArray(m._anthropicThinking) ? m._anthropicThinking.map(b => ({ ...b })) : [];
       if (typeof m.content === 'string' && m.content) blocks.push({ type: 'text', text: m.content });
       for (const tc of m.tool_calls || []) {
         let input = {};
@@ -210,15 +211,37 @@ function toAnthropicPayload(modelId, messages, tools, effort = 'medium') {
     description: t.function.description || '',
     input_schema: t.function.parameters || { type: 'object', properties: {} },
   }));
-  const supportsThink = /claude-(3-7|sonnet-4|opus-4|4)/i.test(modelId || '');
+  const id = String(modelId || '').toLowerCase();
+  // Claude 4.6 and later use adaptive thinking steered by output_config.effort;
+  // budget_tokens is rejected there. Thinking cannot be disabled on several of
+  // them, so "instant" maps to the lowest effort instead.
+  const adaptive = /claude-(opus|sonnet|haiku)-5|claude-(fable|mythos)|claude-opus-4-[678]|claude-sonnet-4-6/.test(id);
+  const legacyThinking = !adaptive && /claude-(3-7|sonnet-4|opus-4|haiku-4-5)/.test(id);
   const budget = effort === 'high' ? 16384 : effort === 'medium' ? 6144 : effort === 'low' ? 2048 : 0;
-  const useThinking = supportsThink && budget > 0;
+  const thinkingConfig = adaptive
+    ? { thinking: { type: 'adaptive', display: 'summarized' }, output_config: { effort: effort === 'instant' ? 'low' : effort } }
+    : legacyThinking && budget > 0
+      ? { thinking: { type: 'enabled', budget_tokens: budget } }
+      : {};
+  const maxTokens = adaptive ? 64000 : /claude-3-5|claude-3-haiku|claude-3-opus/.test(id) ? 8192 : 32000;
+  // Prompt caching: the tool list and system prompt are stable across agent
+  // turns, and the last message marks the growing conversation prefix.
+  if (anthropicTools.length) anthropicTools[anthropicTools.length - 1].cache_control = { type: 'ephemeral' };
+  const lastMsg = outMsgs[outMsgs.length - 1];
+  if (lastMsg) {
+    if (typeof lastMsg.content === 'string') lastMsg.content = [{ type: 'text', text: lastMsg.content }];
+    const lastBlock = lastMsg.content[lastMsg.content.length - 1];
+    if (lastBlock && lastBlock.type !== 'thinking') lastBlock.cache_control = { type: 'ephemeral' };
+  }
+  // Server-side refusal fallback for the models that support it.
+  const fallback = /claude-(fable-5-[12]|opus-5|sonnet-5-5)/.test(id);
   return {
     model: modelId,
-    max_tokens: useThinking ? budget + 6144 : 8192,
+    max_tokens: maxTokens,
     stream: true,
-    ...(useThinking ? { thinking: { type: 'enabled', budget_tokens: budget } } : {}),
-    ...(systemParts.length ? { system: systemParts.join('\n\n') } : {}),
+    ...thinkingConfig,
+    ...(fallback ? { fallbacks: 'default', _beta: 'server-side-fallback-2026-07-01' } : {}),
+    ...(systemParts.length ? { system: [{ type: 'text', text: systemParts.join('\n\n'), cache_control: { type: 'ephemeral' } }] } : {}),
     messages: outMsgs,
     ...(anthropicTools.length ? { tools: anthropicTools } : {}),
   };
@@ -228,7 +251,7 @@ async function readAnthropicStream(response, onProgress = () => {}) {
   const message = { role: 'assistant', content: '' };
   let thinking = '', thinkStart = 0, thinkEnd = 0, promptTokens = null, completionTokens = null;
   const blocks = new Map();
-  let buffer = '', lastUpdate = 0;
+  let buffer = '', lastUpdate = 0, stopReason = null, streamError = null;
 
   const pushSnap = (force = false) => {
     if (!force && Date.now() - lastUpdate < 60) return;
@@ -245,13 +268,20 @@ async function readAnthropicStream(response, onProgress = () => {}) {
     let ev;
     try { ev = JSON.parse(dataLine); } catch { return; }
     if (ev.type === 'message_start' && ev.message?.usage) {
-      promptTokens = (ev.message.usage.input_tokens || 0) + (ev.message.usage.cache_read_input_tokens || 0);
+      const u = ev.message.usage;
+      promptTokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+    } else if (ev.type === 'error') {
+      streamError = ev.error?.message || 'erreur de flux';
+    } else if (ev.type === 'message_delta' && ev.delta?.stop_reason) {
+      stopReason = ev.delta.stop_reason;
+      if (ev.usage) completionTokens = ev.usage.output_tokens ?? completionTokens;
     } else if (ev.type === 'message_delta' && ev.usage) {
       completionTokens = ev.usage.output_tokens ?? completionTokens;
     } else if (ev.type === 'content_block_start') {
       const b = ev.content_block || {};
       if (b.type === 'tool_use') blocks.set(ev.index, { type: 'tool_use', id: b.id, name: b.name, argsJson: '' });
-      else if (b.type === 'thinking') { if (!thinkStart) thinkStart = Date.now(); blocks.set(ev.index, { type: 'thinking' }); }
+      else if (b.type === 'thinking') { if (!thinkStart) thinkStart = Date.now(); blocks.set(ev.index, { type: 'thinking', text: '', signature: b.signature || '' }); }
+      else if (b.type === 'redacted_thinking') blocks.set(ev.index, { type: 'redacted_thinking', data: b.data });
       else blocks.set(ev.index, { type: 'text' });
     } else if (ev.type === 'content_block_delta') {
       const d = ev.delta || {};
@@ -262,6 +292,11 @@ async function readAnthropicStream(response, onProgress = () => {}) {
         if (!thinkStart) thinkStart = Date.now();
         thinkEnd = Date.now();
         thinking += d.thinking;
+        const blk = blocks.get(ev.index);
+        if (blk?.type === 'thinking') blk.text += d.thinking;
+      } else if (d.type === 'signature_delta' && typeof d.signature === 'string') {
+        const blk = blocks.get(ev.index);
+        if (blk?.type === 'thinking') blk.signature += d.signature;
       } else if (d.type === 'input_json_delta' && typeof d.partial_json === 'string') {
         const blk = blocks.get(ev.index);
         if (blk && blk.type === 'tool_use') blk.argsJson += d.partial_json;
@@ -292,7 +327,21 @@ async function readAnthropicStream(response, onProgress = () => {}) {
     .sort((a, b) => a[0] - b[0])
     .filter(([, b]) => b.type === 'tool_use')
     .map(([, b]) => ({ id: b.id, type: 'function', function: { name: b.name, arguments: b.argsJson || '{}' } }));
+  if (streamError) throw Object.assign(Error('API Anthropic : ' + streamError), /overloaded|rate/i.test(streamError) ? {} : { permanent: false });
+  if (stopReason === 'refusal' && !message.content && !toolCalls.length)
+    throw Object.assign(Error('Le modèle a refusé cette demande (refus de sécurité). Reformulez ou choisissez un autre modèle.'), { permanent: true });
+  if (stopReason === 'max_tokens' && toolCalls.length) {
+    // A tool call cut off by max_tokens has incomplete arguments: drop it.
+    toolCalls.splice(0);
+    message.content += '\n[Réponse tronquée : limite de longueur atteinte.]';
+  }
   if (toolCalls.length) message.tool_calls = toolCalls;
+  // Signed thinking blocks must be sent back unchanged on the next request
+  // (required while a tool loop is in progress when thinking is on).
+  const signed = [...blocks.entries()].sort((a, b) => a[0] - b[0]).map(([, b]) => b)
+    .filter(b => (b.type === 'thinking' && b.signature) || b.type === 'redacted_thinking')
+    .map(b => b.type === 'thinking' ? { type: 'thinking', thinking: b.text, signature: b.signature } : { type: 'redacted_thinking', data: b.data });
+  if (signed.length) message._anthropicThinking = signed;
   if (thinking.trim()) {
     message.thinking = thinking.trim();
     message.thinkingMs = thinkStart ? (thinkEnd || Date.now()) - thinkStart : 0;
@@ -329,20 +378,26 @@ async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools,
       : {};
     const payload =
       cfg.protocol === 'anthropic'
-        ? toAnthropicPayload(modelId, messages, tools, omitEffortParam ? 'instant' : effort)
+        ? (() => {
+            const p = toAnthropicPayload(modelId, messages, tools, effort);
+            if (omitEffortParam) { delete p.thinking; delete p.output_config; }
+            return p;
+          })()
         : {
             model: modelId,
-            messages,
+            messages: (messages || []).map(({ _anthropicThinking, ...m }) => m),
             ...(tools?.length ? { tools } : {}),
             ...effortParam,
             stream: true,
             ...(provider === 'openai' || provider === 'openrouter' ? { stream_options: { include_usage: true } } : {}),
           };
 
+    const { _beta, ...body } = payload;
+    if (_beta) headers['anthropic-beta'] = _beta;
     const response = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify(payload),
+      body: JSON.stringify(body),
       signal: AbortSignal.any([signal, AbortSignal.timeout(240000)]),
     });
 
@@ -359,7 +414,7 @@ async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools,
     }
 
     const detail = await response.text();
-    if (response.status === 400 && !omitEffortParam && /reasoning_effort|thinking|budget_tokens/i.test(detail)) {
+    if (response.status === 400 && !omitEffortParam && /reasoning_effort|thinking|budget_tokens|output_config|effort/i.test(detail)) {
       omitEffortParam = true;
       continue;
     }
@@ -370,7 +425,18 @@ async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools,
       throw Object.assign(Error(`Contexte saturé (${response.status}) : ${detail.slice(0, 220)}`), { needsCompaction: true });
     }
     if ((response.status === 429 || response.status >= 500) && attempt < 3) {
-      await new Promise(r => setTimeout(r, 1500 * 2 ** attempt));
+      // Honour the provider's Retry-After (seconds or HTTP date), capped at 2 min.
+      const header = response.headers.get('retry-after');
+      let wait = 1500 * 2 ** attempt;
+      if (header) {
+        const secs = Number(header);
+        const ms = Number.isFinite(secs) ? secs * 1000 : Date.parse(header) - Date.now();
+        if (Number.isFinite(ms) && ms > 0) wait = Math.min(120000, ms);
+      }
+      await new Promise((r, j) => {
+        const t = setTimeout(r, wait);
+        signal?.addEventListener('abort', () => { clearTimeout(t); j(Error('Arrêt demandé')); }, { once: true });
+      });
       continue;
     }
     throw Object.assign(Error(`API ${cfg.label} (${response.status}) : ${detail.slice(0, 240)}`), { permanent: response.status < 500 });

@@ -34,6 +34,7 @@ const call = (id, name, args) => ({ role: 'assistant', content: '', tool_calls: 
       global.cloudRequests = [];
       global.fetch = async (uri, opts = {}) => {
         const url = String(uri);
+        if (url.includes(':11434/api/')) return new Response('{}', { status: 404 });
         if (url.endsWith('/health')) return new Response('{}');
         if (url.endsWith('/props')) return new Response('{}', { status: 404 });
         if (url.startsWith('http://127.0.0.1:11434/')) global.cloudRequests.push({ url, headers: opts.headers || {} });

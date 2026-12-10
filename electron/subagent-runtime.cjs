@@ -209,6 +209,7 @@ class SubagentRuntime {
           role: rawMsg.role,
           content: rawMsg.content,
           ...(rawMsg.tool_calls ? { tool_calls: rawMsg.tool_calls } : {}),
+          ...(rawMsg._anthropicThinking ? { _anthropicThinking: rawMsg._anthropicThinking } : {}),
         };
         r.messages.push(message);
         await this.publish(r);
