@@ -384,7 +384,7 @@ async function readAnthropicStream(response, onProgress = () => {}) {
   };
 }
 
-async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools, effort = 'medium', onProgress, signal }) {
+async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools, effort = 'medium', onProgress, onQuota, signal }) {
   const cfg = PROVIDERS[provider] || PROVIDERS.custom;
   const root = String(baseUrl || cfg.baseUrl || '').replace(/\/+$/, '');
   if (!root) throw Error('Adresse API manquante pour ce fournisseur.');
@@ -440,7 +440,23 @@ async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools,
       if (!result.timings && result.usage?.completion_tokens) {
         result.timings = { predicted_per_second: result.usage.completion_tokens / elapsedSec };
       }
+      try {
+        onQuota?.({
+          provider,
+          modelId,
+          headers: response.headers,
+          status: response.status,
+          promptTokens: result.usage?.prompt_tokens || 0,
+          completionTokens: result.usage?.completion_tokens || 0,
+        });
+      } catch {}
       return result;
+    }
+
+    if (response.status === 429) {
+      try {
+        onQuota?.({ provider, modelId, headers: response.headers, status: 429 });
+      } catch {}
     }
 
     const detail = await response.text();

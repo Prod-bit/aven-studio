@@ -72,6 +72,7 @@ const lmStudio = require("./lmstudio.cjs").createLMStudio({
   home: app.getPath("home"),
   notify: (message) => emit("agent:status", message),
 });
+const { createQuotaTracker } = require("./quota-tracker.cjs");
 const {
   PROVIDERS,
   detectProvider,
@@ -113,6 +114,7 @@ let state = {
   mcpServers: [],
   apiKeys: [],
   bookmarks: [],
+  quotaUsage: {},
   browserTabs: { tabs: [], activeIndex: 0 },
   settings: { context: 0, theme: "light" },
 };
@@ -233,6 +235,7 @@ async function flushSaves() {
 function emit(channel, value) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, value);
 }
+const quotaTracker = createQuotaTracker({ state, save, emit });
 let browserChromeUa = "";
 let browserSessionRef = null;
 let saveTabsTimer = null;
@@ -335,8 +338,52 @@ function maybeRefreshBookmarkPreview(tab) {
     }
   }, 650);
 }
+let multiLayoutEntries = null;
+function applyMultiLayout(entries) {
+  multiLayoutEntries = Array.isArray(entries) && entries.length ? entries : null;
+  if (!multiLayoutEntries) {
+    for (const t of tabs) {
+      if (t.view && !t.view.webContents.isDestroyed()) t.view.setVisible(false);
+    }
+    return;
+  }
+  const byId = new Map(multiLayoutEntries.map((e) => [e.tabId, e.bounds]));
+  for (const t of tabs) {
+    if (!t.view || t.view.webContents.isDestroyed()) continue;
+    const b = byId.get(t.id);
+    if (!b || b.width <= 0 || b.height <= 0) {
+      t.view.setVisible(false);
+      continue;
+    }
+    if (t.pendingUrl) {
+      const urlToLoad = t.pendingUrl;
+      t.pendingUrl = "";
+      try {
+        t.view.webContents
+          .loadURL(safeUrl(urlToLoad))
+          .catch((e) => emit("browser:error", e.message));
+      } catch {}
+    }
+    const u = tabEffectiveUrl(t);
+    if (!u || u === "about:blank") {
+      t.view.setVisible(false);
+      continue;
+    }
+    t.view.setBounds({
+      x: Math.round(b.x),
+      y: Math.round(b.y),
+      width: Math.max(1, Math.round(b.width)),
+      height: Math.max(1, Math.round(b.height)),
+    });
+    t.view.setVisible(true);
+  }
+}
 function layout(bounds) {
   lastBounds = bounds;
+  if (multiLayoutEntries) {
+    applyMultiLayout(multiLayoutEntries);
+    return;
+  }
   if (!view) return;
   const currentTab = tabs.find((x) => x.view === view);
   if (visible && bounds && currentTab?.pendingUrl) {
@@ -1921,6 +1968,7 @@ async function performModelRequest(body, onProgress, signal) {
       apiKey: cloud.apiKey,
       baseUrl: cloud.baseUrl,
       modelId: cloud.modelId,
+      onQuota: (info) => quotaTracker.record(info),
       messages: body.messages,
       tools: body.tools,
       effort,
@@ -4428,9 +4476,42 @@ ipcMain.handle("browser:new", (_e, url) => makeTab(url));
 ipcMain.handle("browser:switch", (_e, id) => switchTab(id));
 ipcMain.handle("browser:close", (_e, id) => closeTab(id));
 ipcMain.handle("browser:layout", (_e, b) => {
+  multiLayoutEntries = null;
   visible = !!b;
   layout(b);
 });
+ipcMain.handle("browser:layoutMulti", (_e, entries) => {
+  visible = Array.isArray(entries) && entries.length > 0;
+  applyMultiLayout(entries);
+});
+ipcMain.handle("browser:navigateTab", async (_e, tabId, u) => {
+  const t = tabs.find((x) => x.id === tabId);
+  if (!t) return navigate(u);
+  t.pendingUrl = "";
+  await t.view.webContents.loadURL(safeUrl(u));
+  return browserState();
+});
+ipcMain.handle("browser:backTab", (_e, tabId) => {
+  const t = tabs.find((x) => x.id === tabId);
+  const wc = (t?.view || view)?.webContents;
+  if (wc && !wc.isDestroyed() && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+});
+ipcMain.handle("browser:forwardTab", (_e, tabId) => {
+  const t = tabs.find((x) => x.id === tabId);
+  const wc = (t?.view || view)?.webContents;
+  if (wc && !wc.isDestroyed() && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+});
+ipcMain.handle("browser:reloadTab", (_e, tabId) => {
+  const t = tabs.find((x) => x.id === tabId);
+  const wc = (t?.view || view)?.webContents;
+  if (wc && !wc.isDestroyed()) wc.reload();
+});
+ipcMain.handle("browser:stopTab", (_e, tabId) => {
+  const t = tabs.find((x) => x.id === tabId);
+  const wc = (t?.view || view)?.webContents;
+  if (wc && !wc.isDestroyed()) wc.stop();
+});
+ipcMain.handle("quota:snapshot", () => quotaTracker.snapshot());
 ipcMain.handle("browser:navigate", (_e, u) => navigate(u));
 ipcMain.handle("browser:back", () => {
   if (view.webContents.navigationHistory.canGoBack())
