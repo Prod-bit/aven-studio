@@ -120,6 +120,7 @@ function createQuotaTracker({ state, save, emit }) {
     const now = Date.now();
     const minAgo = now - 60000;
     const hourAgo = now - 3600000;
+    const fiveHoursAgo = now - 5 * 3600000;
     const dayAgo = now - 86400000;
 
     // Collect configured cloud providers & models
@@ -133,7 +134,10 @@ function createQuotaTracker({ state, save, emit }) {
           tierDefault: PROVIDER_TIER_DEFAULTS[k.provider] || null,
           req1m: 0,
           req1h: 0,
+          req5h: 0,
           req24h: 0,
+          reset1mAt: 0,
+          reset5hAt: 0,
           promptTokens: 0,
           completionTokens: 0,
           cooldownUntil: 0,
@@ -146,17 +150,30 @@ function createQuotaTracker({ state, save, emit }) {
     const makeModelRow = (provider, modelId, rawEntry) => {
       const e = rawEntry || {};
       const ts = (e.timestamps || []).filter((t) => t >= dayAgo);
-      const req1m = ts.filter((t) => t >= minAgo).length;
-      const req1h = ts.filter((t) => t >= hourAgo).length;
+      const ts1m = ts.filter((t) => t >= minAgo);
+      const ts1h = ts.filter((t) => t >= hourAgo);
+      const ts5h = ts.filter((t) => t >= fiveHoursAgo);
+      const req1m = ts1m.length;
+      const req1h = ts1h.length;
+      const req5h = ts5h.length;
       const req24h = ts.length;
       const tier = PROVIDER_TIER_DEFAULTS[provider] || null;
       const rl = e.rateLimit && e.rateLimit.updatedAt >= hourAgo ? e.rateLimit : null;
+      const reset1mAt = rl?.resetRequestsAt && rl.resetRequestsAt > now
+        ? rl.resetRequestsAt
+        : ts1m.length
+          ? ts1m[0] + 60000
+          : 0;
+      const reset5hAt = ts5h.length ? ts5h[0] + 5 * 3600000 : 0;
       return {
         provider,
         modelId,
         req1m,
         req1h,
+        req5h,
         req24h,
+        reset1mAt,
+        reset5hAt,
         totalRequests: e.totalRequests || 0,
         promptTokens: e.promptTokens || 0,
         completionTokens: e.completionTokens || 0,
@@ -181,7 +198,10 @@ function createQuotaTracker({ state, save, emit }) {
           tierDefault: PROVIDER_TIER_DEFAULTS[entry.provider] || null,
           req1m: 0,
           req1h: 0,
+          req5h: 0,
           req24h: 0,
+          reset1mAt: 0,
+          reset5hAt: 0,
           promptTokens: 0,
           completionTokens: 0,
           cooldownUntil: 0,
@@ -191,7 +211,10 @@ function createQuotaTracker({ state, save, emit }) {
       const p = providerMap.get(entry.provider);
       p.req1m += row.req1m;
       p.req1h += row.req1h;
+      p.req5h += row.req5h;
       p.req24h += row.req24h;
+      if (row.reset1mAt && (!p.reset1mAt || row.reset1mAt < p.reset1mAt)) p.reset1mAt = row.reset1mAt;
+      if (row.reset5hAt && (!p.reset5hAt || row.reset5hAt < p.reset5hAt)) p.reset5hAt = row.reset5hAt;
       p.promptTokens += row.promptTokens;
       p.completionTokens += row.completionTokens;
       if (row.cooldownUntil > p.cooldownUntil) p.cooldownUntil = row.cooldownUntil;
@@ -219,11 +242,12 @@ function createQuotaTracker({ state, save, emit }) {
       (acc, p) => {
         acc.req1m += p.req1m;
         acc.req1h += p.req1h;
+        acc.req5h += p.req5h;
         acc.req24h += p.req24h;
         acc.tokens += p.promptTokens + p.completionTokens;
         return acc;
       },
-      { req1m: 0, req1h: 0, req24h: 0, tokens: 0 },
+      { req1m: 0, req1h: 0, req5h: 0, req24h: 0, tokens: 0 },
     );
 
     return { generatedAt: now, totals, providers };

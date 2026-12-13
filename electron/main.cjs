@@ -1,5 +1,5 @@
 const { clickTarget, fillTarget } = require("./browser-actions.cjs");
-const { inspectionScript, assertTarget } = require("./browser-inspection.cjs");
+const { inspectionScript, assertTarget, googleWorkspaceExportUrl } = require("./browser-inspection.cjs");
 const { approveFileChange } = require("./file-approval.cjs");
 const {
   BROWSER_PARTITION,
@@ -769,20 +769,63 @@ const tools = [
 async function browserEval(code) {
   return view.webContents.executeJavaScriptInIsolatedWorld(1099, [{ code }]);
 }
+const gdocExportCache = new Map();
+async function fetchGoogleWorkspaceText(wc, gdoc) {
+  const cached = gdocExportCache.get(gdoc.id);
+  if (cached && Date.now() - cached.ts < 60000) return cached.text;
+  try {
+    const resp = await wc.session.fetch(gdoc.exportUrl, {
+      credentials: "include",
+      redirect: "follow",
+    });
+    if (!resp.ok) return null;
+    const ct = (resp.headers.get("content-type") || "").toLowerCase();
+    const body = await resp.text();
+    if (!body || ct.includes("text/html") || /^\s*<!doctype html/i.test(body)) {
+      return null;
+    }
+    const clean = body.replace(/^\uFEFF/, "").trim();
+    if (clean) gdocExportCache.set(gdoc.id, { text: clean, ts: Date.now() });
+    return clean;
+  } catch {
+    return null;
+  }
+}
 async function inspect(offset = 0, elementsOffset = 0) {
-  offset = Math.max(0, Math.min(1000000, Number(offset) || 0));
+  offset = Math.max(0, Math.min(5000000, Number(offset) || 0));
+  const textLimit = 14000;
   const out = await browserEval(
     inspectionScript({
       targetKey: "__avenElements",
       offset,
       elementsOffset: Math.max(0, Math.min(3000, Number(elementsOffset) || 0)),
       limit: 80,
-      textLimit: 4500,
+      textLimit,
     }),
   );
   await browserEval(
     cursorScript({ x: 320, y: 180, label: "Aven · Lecture" }),
   ).catch(() => {});
+  try {
+    const parsed = JSON.parse(out);
+    const gdoc = googleWorkspaceExportUrl(parsed.url || view?.webContents?.getURL() || "");
+    if (gdoc && view && !view.webContents.isDestroyed()) {
+      const fullText = await fetchGoogleWorkspaceText(view.webContents, gdoc);
+      if (fullText) {
+        parsed.documentSource = gdoc.kind;
+        parsed.totalTextLength = fullText.length;
+        parsed.estimatedPages = Math.max(1, Math.round(fullText.length / 2200));
+        parsed.text = fullText.slice(offset, offset + textLimit);
+        parsed.nextOffset =
+          fullText.length > offset + textLimit ? offset + textLimit : null;
+        return JSON.stringify(parsed);
+      } else {
+        parsed.note =
+          "Ce document Google Docs/Sheets/Slides nécessite que vous soyez connecté à votre compte Google dans le navigateur intégré (ou que le document soit partagé en lecture).";
+        return JSON.stringify(parsed);
+      }
+    }
+  } catch {}
   return out;
 }
 async function toolCall(name, args) {
@@ -2564,11 +2607,13 @@ async function agent({
     }
     emit("agent:status", usesBundledEngine(model) ? "Chargement du modèle local…" : "Connexion au modèle…");
     if (ollama.fromRef(model) && !ollama.get(model)) await ollama.list();
-    const canInspectVisually = ollama.fromRef(model)
+    const canInspectVisually = resolveCloudModel(model)
+      ? true
+      : ollama.fromRef(model)
       ? !!ollama.get(model)?.vision
       : lmStudio.fromRef(model)
       ? !!lmStudio.get(model)?.vision
-      : !resolveCloudModel(model) && !!(await findProjector(model));
+      : !!(await findProjector(model));
     const hasImages = messages.some(
       (m) =>
         Array.isArray(m.content) &&
@@ -3109,7 +3154,7 @@ async function agent({
         const result = String(output);
         const stored = result.slice(0, 2000000);
         const observationId = crypto.randomUUID();
-        const excerpt = stored.slice(0, 5000);
+        const excerpt = stored.slice(0, 16000);
         const truncated = result.length > excerpt.length;
         messages.push({
           role: "tool",
@@ -3999,10 +4044,10 @@ ipcMain.handle("appearance:clear", async () => {
   await save();
 });
 ipcMain.handle("settings:save", async (_e, settings) => {
-  const context = Number(settings.context);
-  if (
-    ![0, 16384, 32768, 65536, 131072, 262144, 400000, 1000000].includes(context)
-  )
+  const allowedContexts = [0, 16384, 32768, 65536, 131072, 262144, 400000, 1000000];
+  const rawContext = settings.context === undefined ? (state.settings?.context ?? 0) : Number(settings.context);
+  const context = allowedContexts.includes(rawContext) ? rawContext : (state.settings?.context ?? 0);
+  if (settings.context !== undefined && !allowedContexts.includes(rawContext))
     throw Error("Contexte invalide");
   const contextChanged = context !== (state.settings?.context ?? 0);
   if (

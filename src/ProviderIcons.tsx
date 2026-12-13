@@ -31,7 +31,9 @@ export function detectModelBrand(modelName = '', fallbackProvider = ''): string 
   if (/grok|xai/.test(s)) return 'xai';
   if (/(^|[/-])(gpt|o1|o3|o4|chatgpt)|openai\//.test(s)) return 'openai';
   if (/minimax/.test(s)) return 'minimax';
-  if (/glm-|zhipu/.test(s)) return 'glm';
+  if (/glm-|zhipu|z-ai\//.test(s)) return 'glm';
+  if (/perplexity|pplx/.test(s)) return 'perplexity';
+  if (/stepfun|step-/.test(s)) return 'stepfun';
   if (/\bphi[-_]?[234]|microsoft\//.test(s)) return 'phi';
   if (/starcoder|bigcode|huggingface/.test(s)) return 'huggingface';
   if (/ollama/.test(s)) return 'ollama';

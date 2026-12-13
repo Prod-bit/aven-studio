@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AlertTriangle, Gauge, RefreshCw, Settings } from "lucide-react";
+import { AlertTriangle, Clock, Gauge, RefreshCw, Settings } from "lucide-react";
 import { ProviderIcon, detectModelBrand } from "./ProviderIcons";
 
 export type QuotaModelRow = {
@@ -7,7 +7,10 @@ export type QuotaModelRow = {
   modelId: string;
   req1m: number;
   req1h: number;
+  req5h?: number;
   req24h: number;
+  reset1mAt?: number;
+  reset5hAt?: number;
   totalRequests: number;
   promptTokens: number;
   completionTokens: number;
@@ -34,7 +37,10 @@ export type QuotaProviderGroup = {
   tierDefault: { rpm: number; label: string } | null;
   req1m: number;
   req1h: number;
+  req5h?: number;
   req24h: number;
+  reset1mAt?: number;
+  reset5hAt?: number;
   promptTokens: number;
   completionTokens: number;
   cooldownUntil: number;
@@ -43,7 +49,7 @@ export type QuotaProviderGroup = {
 
 export type QuotaSnapshot = {
   generatedAt: number;
-  totals: { req1m: number; req1h: number; req24h: number; tokens: number };
+  totals: { req1m: number; req1h: number; req5h?: number; req24h: number; tokens: number };
   providers: QuotaProviderGroup[];
 };
 
@@ -54,11 +60,14 @@ function fmtTokens(n: number): string {
   return String(n);
 }
 
-function fmtCooldown(until: number, now: number): string {
+function fmtCountdown(until: number | undefined, now: number): string {
+  if (!until || until <= now) return "";
   const s = Math.max(0, Math.ceil((until - now) / 1000));
-  if (s <= 0) return "";
   if (s < 60) return `${s}s`;
-  return `${Math.floor(s / 60)}m ${s % 60}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m`;
 }
 
 export function QuotasPanel({
@@ -72,11 +81,11 @@ export function QuotasPanel({
 }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 5000);
+    const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
 
-  const totals = snapshot?.totals || { req1m: 0, req1h: 0, req24h: 0, tokens: 0 };
+  const totals = snapshot?.totals || { req1m: 0, req1h: 0, req5h: 0, req24h: 0, tokens: 0 };
   const providers = snapshot?.providers || [];
 
   return (
@@ -86,7 +95,7 @@ export function QuotasPanel({
           <Gauge size={16} />
           <div>
             <h3>Quotas & Consommation API</h3>
-            <small>Suivi en direct des limites par minute, heure et modèle</small>
+            <small>Compteurs en direct (1 min · 5 h · 24 h) et prochains resets</small>
           </div>
         </div>
         <div className="quotas-header-actions">
@@ -101,12 +110,12 @@ export function QuotasPanel({
 
       <div className="quotas-summary">
         <div className="quota-stat-card">
-          <span>Dernière minute</span>
+          <span>Fenêtre 1 min</span>
           <strong>{totals.req1m} req</strong>
         </div>
         <div className="quota-stat-card">
-          <span>Dernière heure</span>
-          <strong>{totals.req1h} req</strong>
+          <span>Fenêtre 5 h</span>
+          <strong>{totals.req5h ?? totals.req1h} req</strong>
         </div>
         <div className="quota-stat-card">
           <span>24 heures</span>
@@ -129,43 +138,58 @@ export function QuotasPanel({
         ) : (
           providers.map((p) => {
             const rpmLimit = p.tierDefault?.rpm || null;
+            const remainingRpm = rpmLimit !== null ? Math.max(0, rpmLimit - p.req1m) : null;
             const rpmPct = rpmLimit ? Math.min(100, Math.round((p.req1m / rpmLimit) * 100)) : 0;
             const cooling = p.cooldownUntil > now;
+            const reset1mStr = fmtCountdown(p.reset1mAt, now);
+            const reset5hStr = fmtCountdown(p.reset5hAt, now);
             return (
               <section className="quota-provider-card" key={p.provider}>
                 <div className="quota-provider-head">
                   <div className="quota-provider-id">
                     <span className={`quota-prov-icon prov-bg-${p.provider}`}>
-                      <ProviderIcon provider={p.provider} size={16} />
+                      <ProviderIcon provider={p.provider} size={17} />
                     </span>
                     <div>
                       <strong>{p.providerLabel}</strong>
                       <small>
-                        {p.tierDefault?.label || `${p.req1h} req/h · ${fmtTokens(p.promptTokens + p.completionTokens)} tok`}
+                        {p.tierDefault?.label || `${p.req5h ?? p.req1h} req / 5 h · ${fmtTokens(p.promptTokens + p.completionTokens)} tok`}
                       </small>
                     </div>
                   </div>
                   <div className="quota-provider-right">
                     {cooling ? (
                       <span className="quota-pill warn">
-                        <AlertTriangle size={11} /> Pause {fmtCooldown(p.cooldownUntil, now)}
+                        <AlertTriangle size={11} /> Pause {fmtCountdown(p.cooldownUntil, now)}
                       </span>
-                    ) : rpmLimit ? (
+                    ) : rpmLimit !== null && remainingRpm !== null ? (
                       <span className={`quota-pill ${rpmPct >= 80 ? "warn" : "ok"}`}>
-                        {p.req1m} / {rpmLimit} rpm
+                        {remainingRpm} / {rpmLimit} dispo
                       </span>
                     ) : (
-                      <span className="quota-pill ok">{p.req1h} req/h</span>
+                      <span className="quota-pill ok">{p.req5h ?? p.req1h} req / 5 h</span>
                     )}
                   </div>
                 </div>
 
                 {rpmLimit && (
-                  <div className="quota-bar-track" title={`${p.req1m} / ${rpmLimit} requêtes sur les 60 dernières secondes`}>
-                    <div
-                      className={`quota-bar-fill ${rpmPct >= 85 ? "danger" : rpmPct >= 60 ? "warn" : ""}`}
-                      style={{ width: `${Math.max(rpmPct, p.req1m > 0 ? 4 : 0)}%` }}
-                    />
+                  <div className="quota-window-box">
+                    <div className="quota-window-row">
+                      <span>Limite 1 min : <strong>{p.req1m}/{rpmLimit}</strong> ({rpmPct}%)</span>
+                      <span className="quota-reset-tag">
+                        <Clock size={11} /> {reset1mStr ? `Reset dans ${reset1mStr}` : "Pleine capacité"}
+                      </span>
+                    </div>
+                    <div className="quota-bar-track">
+                      <div
+                        className={`quota-bar-fill ${rpmPct >= 85 ? "danger" : rpmPct >= 60 ? "warn" : ""}`}
+                        style={{ width: `${Math.max(rpmPct, p.req1m > 0 ? 4 : 0)}%` }}
+                      />
+                    </div>
+                    <div className="quota-window-row subtle">
+                      <span>Fenêtre 5 h : <strong>{p.req5h ?? p.req1h} req</strong> · {fmtTokens(p.promptTokens + p.completionTokens)} tok</span>
+                      <span>{reset5hStr ? `Reset fenêtre dans ${reset5hStr}` : "Aucune conso récente"}</span>
+                    </div>
                   </div>
                 )}
 
@@ -182,6 +206,7 @@ export function QuotasPanel({
                           ? Math.min(100, Math.round((m.req1m / m.tierRpm) * 100))
                           : 0;
                     const modelCooling = m.cooldownUntil > now;
+                    const modelReset = fmtCountdown(m.reset1mAt, now);
                     return (
                       <div className="quota-model-row" key={m.modelId}>
                         <span className="quota-model-brand">
@@ -192,10 +217,10 @@ export function QuotasPanel({
                             <strong title={m.modelId}>{m.modelId}</strong>
                             <span className="quota-model-nums">
                               {modelCooling
-                                ? `429 · ${fmtCooldown(m.cooldownUntil, now)}`
+                                ? `429 · reset ${fmtCountdown(m.cooldownUntil, now)}`
                                 : headerLimit && headerRem !== null
-                                  ? `${headerRem}/${headerLimit} rest.`
-                                  : `${m.req1h} req/h · ${fmtTokens(m.promptTokens + m.completionTokens)} tok`}
+                                  ? `${headerRem}/${headerLimit} dispo${modelReset ? ` · ${modelReset}` : ""}`
+                                  : `${m.req5h ?? m.req1h} req/5h · ↑${fmtTokens(m.promptTokens)} ↓${fmtTokens(m.completionTokens)}`}
                             </span>
                           </div>
                           <div className="quota-mini-track">

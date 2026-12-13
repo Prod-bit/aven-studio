@@ -717,9 +717,8 @@ textarea:focus,textarea:focus-visible,input:focus,input:focus-visible{outline:no
 .brand-mono-icon svg{width:100%;height:100%;display:block}
 
 /* Model picker categories, favorites & benchmarks */
-.model-picker-popover{width:340px!important}
-.picker-cats{display:flex;gap:4px;padding:6px 8px;border-bottom:1px solid rgba(128,128,128,.13);overflow-x:auto;scrollbar-width:none}
-.picker-cats::-webkit-scrollbar{display:none}
+.model-picker-popover{width:440px!important;min-width:340px;max-width:min(640px,92vw);resize:horizontal;overflow:hidden}
+.picker-cats{display:flex;flex-wrap:wrap;gap:4px;padding:7px 9px;border-bottom:1px solid rgba(128,128,128,.13)}
 .picker-cat{border:0;background:transparent;color:inherit;opacity:.65;font-size:11px;font-weight:550;padding:4px 8px;border-radius:7px;white-space:nowrap;transition:background .12s ease,opacity .12s ease}
 .picker-cat:hover{opacity:.95;background:rgba(128,128,128,.12)}
 .picker-cat.active{opacity:1;background:rgba(88,149,238,.16);color:#2563eb}
@@ -819,3 +818,8 @@ textarea:focus,textarea:focus-visible,input:focus,input:focus-visible{outline:no
 .browser-drag-placeholder{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:20px;text-align:center;opacity:.7;background:rgba(128,128,128,.04)}
 .browser-drag-placeholder strong{font-size:13px;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .browser-drag-placeholder small{font-size:11px;opacity:.65;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quota-window-box{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:9px;background:rgba(128,128,128,.06);border:1px solid rgba(128,128,128,.1)}
+[data-theme=dark] .quota-window-box{background:rgba(0,0,0,.22);border-color:rgba(255,255,255,.06)}
+.quota-window-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px}
+.quota-window-row.subtle{font-size:10.5px;opacity:.66}
+.quota-reset-tag{display:inline-flex;align-items:center;gap:4px;opacity:.75;font-variant-numeric:tabular-nums}

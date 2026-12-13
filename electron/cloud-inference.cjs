@@ -116,12 +116,15 @@ function detectProvider(apiKey = '', name = '', customBaseUrl = '', forcedProvid
 
 function estimateModelContext(providerId, modelId) {
   const m = String(modelId || '').toLowerCase();
-  if (/gemini-2|gemini-1\.5/.test(m)) return 1048576;
+  if (/gemini-2|gemini-1\.5|gemini-3/.test(m)) return 1048576;
   if (/gpt-4\.1/.test(m)) return 1047576;
   if (/claude-(opus|sonnet|haiku)-5|claude-(fable|mythos)|claude-opus-4-[678]|claude-sonnet-4-6/.test(m)) return 1000000;
-  if (/claude/.test(m)) return 200000;
-  if (/o3|o4|gpt-5|gpt-4o/.test(m)) return 200000;
-  if (/grok|deepseek|mistral|llama-3|qwen/.test(m)) return 131072;
+  if (/kimi-k3|kimi-k2\.5|kimi-k2|mistral-large-4/.test(m)) return 262144;
+  if (/claude|o3|o4|gpt-5|gpt-4o|minimax-m3|glm-5/.test(m)) return 200000;
+  if (/starcoder2/.test(m)) return 16384;
+  if (/qwen2\.5-coder/.test(m)) return 32768;
+  if (/gemma-3-4b|gemma-3-12b|gemma-3-27b/.test(m)) return 131072;
+  if (/grok|deepseek|mistral|llama-3|llama-4|qwen|nemotron|step-5/.test(m)) return 131072;
   return PROVIDERS[providerId]?.defaultContext || 128000;
 }
 
@@ -148,7 +151,7 @@ async function discoverModels({ provider, apiKey, baseUrl }) {
     }
     const json = await r.json();
     const rawList = Array.isArray(json.data) ? json.data : Array.isArray(json.models) ? json.models : [];
-    const skipRe = /(embedding|embed|rerank|retriever|guard|reward|whisper|tts-|dall-e|moderation|babbage|davinci|realtime|audio|transcribe|imagen|veo|aqa|sdxl|flux|stable-diffusion|cosmos|trellis|parakeet|riva|canary|deplot|kosmos|ocr|parse|clip|detector|gliner|-pii\b)/i;
+    const skipRe = /(embedding|embed|rerank|retriever|guard|reward|whisper|tts-|dall-e|moderation|babbage|davinci|realtime|audio|transcribe|imagen|veo|aqa|sdxl|flux|stable-diffusion|cosmos|trellis|parakeet|riva|canary|deplot|kosmos|ocr|parse|clip|detector|gliner|-pii\b|content-safety|calibration)/i;
     const cleaned = rawList
       .map(item => ({
         id: String(item.id || item.name || '').replace(/^models\//, ''),
@@ -402,7 +405,7 @@ async function inferCloud({ provider, apiKey, baseUrl, modelId, messages, tools,
             ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
             ...(provider === 'openrouter' ? { 'HTTP-Referer': 'https://aven.studio', 'X-Title': 'Aven Studio' } : {}),
           };
-    const isReasoningModel = /^(o1|o3|o4|gpt-5)|gemini-2\.5|deepseek-r1|qwq|grok-3-mini/i.test(modelId || '');
+    const isReasoningModel = /^(o1|o3|o4|gpt-5)|gemini-2\.5|deepseek-r1|deepseek-v3|qwq|qwen3|nemotron.*(ultra|super|reasoning)|kimi-k3|grok-3-mini/i.test(modelId || '');
     const effortParam = !omitEffortParam && isReasoningModel
       ? { reasoning_effort: effort === 'instant' ? (provider === 'openai' ? 'low' : 'none') : effort }
       : {};
