@@ -30,11 +30,19 @@ if ! mv "$staged_app" "$target_app"; then
   exit 1
 fi
 touch "$target_app"
+touch "$target_app/Contents/Info.plist"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target_app" >/dev/null 2>&1 || true
 if [ -e "$previous_app" ]; then
   python3 - "$previous_app" <<'PY'
 import shutil, sys
 shutil.rmtree(sys.argv[1])
 PY
 fi
+user_cache_dir="$(getconf DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
+if [ -n "$user_cache_dir" ]; then
+  rm -f "${user_cache_dir}com.apple.dock.iconcache" >/dev/null 2>&1 || true
+  rm -rf "${user_cache_dir}com.apple.iconservices"* >/dev/null 2>&1 || true
+fi
+killall Dock >/dev/null 2>&1 || true
 if [ "$was_open" -eq 1 ]; then open -g -a "$target_app" || open -a "$target_app" || true; fi
 echo "Application mise à jour : $target_app"

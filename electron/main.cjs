@@ -2,6 +2,19 @@ const { clickTarget, fillTarget } = require("./browser-actions.cjs");
 const { inspectionScript, assertTarget } = require("./browser-inspection.cjs");
 const { approveFileChange } = require("./file-approval.cjs");
 const {
+  BROWSER_PARTITION,
+  isAuthPopup,
+  isFullGoogleAppUrl,
+  configureBrowserSession,
+  flushBrowserSession,
+  normalizeBookmarkUrl,
+  fallbackFavicon,
+  readBookmarkPreview,
+  saveBookmarkPreview,
+  deleteBookmarkPreview,
+  captureTabPreview,
+} = require("./browser-session.cjs");
+const {
   app,
   BrowserWindow,
   WebContentsView,
@@ -13,6 +26,9 @@ const {
   screen,
   desktopCapturer,
   systemPreferences,
+  session,
+  Tray,
+  Menu,
 } = require("electron");
 // Electron can discard an unresolved invoke reply when its promise becomes
 // unreachable during a long native dialog or model operation. Keep it alive
@@ -66,6 +82,7 @@ const {
 } = require("./cloud-inference.cjs");
 let subagentService;
 let win,
+  tray = null,
   view,
   visible = false,
   running = false,
@@ -95,6 +112,8 @@ let state = {
   modelFolders: [],
   mcpServers: [],
   apiKeys: [],
+  bookmarks: [],
+  browserTabs: { tabs: [], activeIndex: 0 },
   settings: { context: 0, theme: "light" },
 };
 const { assertOnline, searchUrl, normalizeAddress } = require("./network-policy.cjs");
@@ -214,10 +233,122 @@ async function flushSaves() {
 function emit(channel, value) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, value);
 }
+let browserChromeUa = "";
+let browserSessionRef = null;
+let saveTabsTimer = null;
+function ensureBrowserSession() {
+  if (!browserSessionRef) {
+    browserSessionRef = session.fromPartition(BROWSER_PARTITION);
+    browserChromeUa = configureBrowserSession(
+      browserSessionRef,
+      app.userAgentFallback,
+    );
+  }
+  return browserSessionRef;
+}
+function tabEffectiveUrl(t) {
+  if (!t) return "";
+  const live = !t.view.webContents.isDestroyed() ? t.view.webContents.getURL() : "";
+  return live && live !== "about:blank" ? live : t.pendingUrl || "";
+}
+function tabEffectiveTitle(t) {
+  if (!t) return "Nouvel onglet";
+  const live = !t.view.webContents.isDestroyed() ? t.view.webContents.getTitle() : "";
+  if (live && live !== "about:blank") return live;
+  if (t.savedTitle) return t.savedTitle;
+  const u = tabEffectiveUrl(t);
+  if (u) {
+    try {
+      return new URL(u).hostname.replace(/^www\./, "");
+    } catch {}
+  }
+  return "Nouvel onglet";
+}
+function scheduleSaveBrowserTabs() {
+  if (saveTabsTimer) clearTimeout(saveTabsTimer);
+  saveTabsTimer = setTimeout(() => {
+    saveTabsTimer = null;
+    const saved = [];
+    let activeIndex = 0;
+    for (const t of tabs) {
+      const u = tabEffectiveUrl(t);
+      if (!u || u === "about:blank" || !/^https?:\/\//i.test(u)) continue;
+      if (t.id === activeTab) activeIndex = saved.length;
+      saved.push({
+        url: u,
+        title: tabEffectiveTitle(t),
+        favicon: t.favicon || fallbackFavicon(u),
+      });
+    }
+    state.browserTabs = { tabs: saved.slice(0, 20), activeIndex };
+    save().catch(() => {});
+  }, 400);
+}
+async function listHydratedBookmarks() {
+  const userDataPath = app.getPath("userData");
+  const items = Array.isArray(state.bookmarks) ? state.bookmarks : [];
+  return Promise.all(
+    items.map(async (b) => ({
+      ...b,
+      preview: await readBookmarkPreview(userDataPath, b.previewFile),
+    })),
+  );
+}
+async function emitBookmarks() {
+  emit("browser:bookmarks", await listHydratedBookmarks());
+}
+function sameBookmarkTarget(a, b) {
+  try {
+    const ua = new URL(a);
+    const ub = new URL(b);
+    return (
+      ua.origin === ub.origin &&
+      ua.pathname.replace(/\/+$/, "") === ub.pathname.replace(/\/+$/, "") &&
+      ua.search === ub.search
+    );
+  } catch {
+    return a === b;
+  }
+}
+function maybeRefreshBookmarkPreview(tab) {
+  if (!tab || tab.view !== view || !visible || tab.view.webContents.isDestroyed())
+    return;
+  const currentUrl = tab.view.webContents.getURL();
+  if (!currentUrl || !/^https?:\/\//i.test(currentUrl)) return;
+  const match = (state.bookmarks || []).find((b) =>
+    sameBookmarkTarget(b.url, currentUrl),
+  );
+  if (!match) return;
+  if (tab.previewTimer) clearTimeout(tab.previewTimer);
+  tab.previewTimer = setTimeout(async () => {
+    tab.previewTimer = null;
+    if (tab.view !== view || !visible || tab.view.webContents.isDestroyed()) return;
+    const jpeg = await captureTabPreview(tab.view.webContents);
+    if (!jpeg) return;
+    const file = await saveBookmarkPreview(app.getPath("userData"), match.id, jpeg);
+    if (file) {
+      match.previewFile = file;
+      if (tab.favicon) match.favicon = tab.favicon;
+      match.updatedAt = Date.now();
+      await save().catch(() => {});
+      await emitBookmarks();
+    }
+  }, 650);
+}
 function layout(bounds) {
   lastBounds = bounds;
   if (!view) return;
-  const currentUrl = view.webContents.getURL();
+  const currentTab = tabs.find((x) => x.view === view);
+  if (visible && bounds && currentTab?.pendingUrl) {
+    const urlToLoad = currentTab.pendingUrl;
+    currentTab.pendingUrl = "";
+    try {
+      view.webContents
+        .loadURL(safeUrl(urlToLoad))
+        .catch((e) => emit("browser:error", e.message));
+    } catch {}
+  }
+  const currentUrl = tabEffectiveUrl(currentTab);
   if (!visible || !bounds || !currentUrl || currentUrl === "about:blank") {
     view.setVisible(false);
     return;
@@ -231,64 +362,180 @@ function layout(bounds) {
   view.setVisible(true);
 }
 function browserState() {
+  const active = tabs.find((x) => x.id === activeTab);
+  const activeUrl = tabEffectiveUrl(active);
   return {
-    tabs: tabs.map((t) => ({
-      id: t.id,
-      title: t.view.webContents.getTitle() || "Nouvel onglet",
-      url: t.view.webContents.getURL(),
-    })),
+    tabs: tabs.map((t) => {
+      const u = tabEffectiveUrl(t);
+      return {
+        id: t.id,
+        title: tabEffectiveTitle(t),
+        url: u,
+        favicon: t.favicon || (u ? fallbackFavicon(u) : ""),
+        loading: !t.view.webContents.isDestroyed() && t.view.webContents.isLoading(),
+        canGoBack:
+          !t.view.webContents.isDestroyed() &&
+          t.view.webContents.navigationHistory.canGoBack(),
+        canGoForward:
+          !t.view.webContents.isDestroyed() &&
+          t.view.webContents.navigationHistory.canGoForward(),
+      };
+    }),
     activeTab,
-    url: view.webContents.getURL(),
-    title: view.webContents.getTitle(),
-    loading: view.webContents.isLoading(),
-    back: view.webContents.navigationHistory.canGoBack(),
-    forward: view.webContents.navigationHistory.canGoForward(),
+    url: activeUrl,
+    title: tabEffectiveTitle(active),
+    favicon: active?.favicon || (activeUrl ? fallbackFavicon(activeUrl) : ""),
+    loading: view && !view.webContents.isDestroyed() ? view.webContents.isLoading() : false,
+    back:
+      view && !view.webContents.isDestroyed()
+        ? view.webContents.navigationHistory.canGoBack()
+        : false,
+    forward:
+      view && !view.webContents.isDestroyed()
+        ? view.webContents.navigationHistory.canGoForward()
+        : false,
   };
 }
 function emitBrowser() {
   if (view && lastBounds) layout(lastBounds);
   emit("browser:state", browserState());
 }
-function makeTab(url) {
+function makeTab(url, opts = {}) {
+  const ses = ensureBrowserSession();
   const v = new WebContentsView({
     webPreferences: {
-      partition: "persist:aven-browser",
+      partition: BROWSER_PARTITION,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   });
-  const t = { id: crypto.randomUUID(), view: v };
+  if (browserChromeUa) {
+    try {
+      v.webContents.setUserAgent(browserChromeUa);
+    } catch {}
+  }
+  const t = {
+    id: crypto.randomUUID(),
+    view: v,
+    favicon: opts.favicon || (url ? fallbackFavicon(url) : ""),
+    savedTitle: opts.title || "",
+    pendingUrl: opts.lazy && url ? url : "",
+    lastOrigin: "",
+    previewTimer: null,
+  };
+  if (url) {
+    try {
+      t.lastOrigin = new URL(url).origin;
+    } catch {}
+  }
   tabs.push(t);
   win.contentView.addChildView(v);
   v.setBounds({ x: 0, y: 0, width: 900, height: 700 });
   v.setVisible(false);
-  v.webContents.setWindowOpenHandler(({ url }) => {
+  v.webContents.setWindowOpenHandler(({ url: nextUrl, disposition, features }) => {
+    if (nextUrl === "about:blank" || isAuthPopup(nextUrl, disposition, features)) {
+      try {
+        if (nextUrl && nextUrl !== "about:blank") safeUrl(nextUrl);
+      } catch {
+        return { action: "deny" };
+      }
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 680,
+          parent: win || undefined,
+          autoHideMenuBar: true,
+          title: "Connexion",
+          webPreferences: {
+            partition: BROWSER_PARTITION,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        },
+      };
+    }
     try {
-      makeTab(safeUrl(url));
+      makeTab(safeUrl(nextUrl));
     } catch {}
     return { action: "deny" };
   });
-  for (const ev of [
-    "did-navigate",
-    "did-navigate-in-page",
-    "did-start-loading",
-    "did-stop-loading",
-    "page-title-updated",
-  ])
-    v.webContents.on(ev, emitBrowser);
-  v.webContents.on("will-navigate", (e, url) => {
+  v.webContents.on("did-create-window", (childWin) => {
+    if (browserChromeUa) {
+      try {
+        childWin.webContents.setUserAgent(browserChromeUa);
+      } catch {}
+    }
+    childWin.webContents.on("will-navigate", (e, navUrl) => {
+      if (navUrl === "about:blank") return;
+      try {
+        safeUrl(navUrl);
+      } catch {
+        e.preventDefault();
+      }
+    });
+    childWin.webContents.on("did-navigate", (_e, navUrl) => {
+      if (isFullGoogleAppUrl(navUrl)) {
+        try {
+          makeTab(safeUrl(navUrl));
+          if (!childWin.isDestroyed()) childWin.close();
+        } catch {}
+      }
+    });
+    childWin.on("closed", () => {
+      flushBrowserSession(ses);
+    });
+  });
+  v.webContents.on("page-favicon-updated", (_e, favicons) => {
+    if (Array.isArray(favicons) && favicons.length) {
+      t.favicon = favicons[0];
+      emitBrowser();
+      scheduleSaveBrowserTabs();
+    }
+  });
+  v.webContents.on("did-navigate", (_e, navUrl) => {
+    t.pendingUrl = "";
+    t.savedTitle = "";
     try {
-      safeUrl(url);
+      const nextOrigin = new URL(navUrl).origin;
+      if (nextOrigin !== t.lastOrigin) {
+        t.lastOrigin = nextOrigin;
+        t.favicon = fallbackFavicon(navUrl);
+      }
+    } catch {}
+    emitBrowser();
+    scheduleSaveBrowserTabs();
+  });
+  v.webContents.on("did-navigate-in-page", () => {
+    emitBrowser();
+    scheduleSaveBrowserTabs();
+  });
+  v.webContents.on("did-start-loading", emitBrowser);
+  v.webContents.on("did-stop-loading", () => {
+    emitBrowser();
+    scheduleSaveBrowserTabs();
+    maybeRefreshBookmarkPreview(t);
+  });
+  v.webContents.on("page-title-updated", (_e, title) => {
+    if (title) t.savedTitle = title;
+    emitBrowser();
+    scheduleSaveBrowserTabs();
+  });
+  v.webContents.on("will-navigate", (e, navUrl) => {
+    try {
+      safeUrl(navUrl);
     } catch {
       e.preventDefault();
     }
   });
-  switchTab(t.id);
-  if (url)
+  if (!opts.background) switchTab(t.id);
+  if (url && !opts.lazy) {
     v.webContents
       .loadURL(safeUrl(url))
       .catch((e) => emit("browser:error", e.message));
+  }
   emitBrowser();
   return t.id;
 }
@@ -298,13 +545,24 @@ function switchTab(id) {
   if (view) view.setVisible(false);
   view = t.view;
   activeTab = id;
+  if (t.pendingUrl && visible) {
+    const urlToLoad = t.pendingUrl;
+    t.pendingUrl = "";
+    try {
+      t.view.webContents
+        .loadURL(safeUrl(urlToLoad))
+        .catch((e) => emit("browser:error", e.message));
+    } catch {}
+  }
   layout(lastBounds);
   emitBrowser();
+  scheduleSaveBrowserTabs();
 }
 function closeTab(id) {
   const i = tabs.findIndex((x) => x.id === id);
   if (i < 0) return;
   const [t] = tabs.splice(i, 1);
+  if (t.previewTimer) clearTimeout(t.previewTimer);
   win.contentView.removeChildView(t.view);
   t.view.webContents.close();
   if (id === activeTab) {
@@ -313,6 +571,7 @@ function closeTab(id) {
     else makeTab();
   }
   emitBrowser();
+  scheduleSaveBrowserTabs();
 }
 function safeUrl(input) {
   const s = String(input).trim();
@@ -330,6 +589,8 @@ function safeUrl(input) {
 async function navigate(url, signal) {
   if(signal?.aborted)throw Error('Navigation arrêtée.');
   const contents=view.webContents;
+  const active=tabs.find((x)=>x.view===view);
+  if(active)active.pendingUrl='';
   const abort=()=>{if(!contents.isDestroyed())contents.stop()};
   signal?.addEventListener('abort',abort,{once:true});
   try { await contents.loadURL(safeUrl(url)); if(signal?.aborted)throw Error('Navigation arrêtée.'); }
@@ -3039,13 +3300,119 @@ app.whenReady().then(async () => {
       sandbox: true,
     },
   });
+  if (process.platform === "darwin") {
+    try {
+      const dockIconCandidates = [
+        path.join(__dirname, "../build/icon.png"),
+        path.join(process.resourcesPath || "", "icon.icns"),
+      ];
+      for (const p of dockIconCandidates) {
+        const img = nativeImage.createFromPath(p);
+        if (img && !img.isEmpty()) {
+          app.dock?.setIcon(img);
+          break;
+        }
+      }
+    } catch {}
+    try {
+      const trayImg = nativeImage.createFromPath(
+        path.join(__dirname, "trayTemplate.png"),
+      );
+      if (trayImg && !trayImg.isEmpty()) {
+        trayImg.setTemplateImage(true);
+        tray = new Tray(trayImg);
+        tray.setToolTip("Aven Studio");
+        const focusApp = () => {
+          if (!win || win.isDestroyed()) return;
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+          app.focus({ steal: true });
+        };
+        const buildTrayMenu = () => {
+          const recent = [...(state.conversations || [])]
+            .slice(0, 6)
+            .map((c) => {
+              const proj = (state.projects || []).find((p) => p.id === c.projectId);
+              const label = (c.title || "Nouvelle conversation").slice(0, 42);
+              return {
+                label: proj ? `${label}  ·  ${proj.name}` : label,
+                click: () => {
+                  focusApp();
+                  emit("tray:action", { type: "select-conversation", id: c.id });
+                },
+              };
+            });
+          return Menu.buildFromTemplate([
+            { label: "Ouvrir Aven Studio", click: focusApp },
+            {
+              label: "Nouvelle conversation",
+              accelerator: "CommandOrControl+N",
+              click: () => {
+                focusApp();
+                emit("tray:action", { type: "new-chat" });
+              },
+            },
+            {
+              label: "Ouvrir le navigateur",
+              click: () => {
+                focusApp();
+                emit("tray:action", { type: "open-browser" });
+              },
+            },
+            { type: "separator" },
+            ...(recent.length
+              ? [
+                  { label: "Conversations récentes", enabled: false },
+                  ...recent,
+                  { type: "separator" },
+                ]
+              : []),
+            {
+              label: "Paramètres…",
+              click: () => {
+                focusApp();
+                emit("tray:action", { type: "open-settings" });
+              },
+            },
+            { type: "separator" },
+            { label: "Quitter Aven Studio", role: "quit" },
+          ]);
+        };
+        tray.on("click", () => {
+          tray.popUpContextMenu(buildTrayMenu());
+        });
+        tray.on("right-click", () => {
+          tray.popUpContextMenu(buildTrayMenu());
+        });
+      }
+    } catch {}
+  }
   if (process.platform === 'darwin') computerUse = require('./computer-use.cjs').createComputerUse({app,screen,desktopCapturer,dialog,window:()=>win,emit});
-  makeTab();
-  view.webContents.session.setPermissionRequestHandler(
-    (_wc, _permission, callback) => callback(false),
+  ensureBrowserSession();
+  const savedTabs = (state.browserTabs?.tabs || []).filter(
+    (t) => t && typeof t.url === "string" && /^https?:\/\//i.test(t.url),
   );
+  if (savedTabs.length) {
+    const idx = Math.min(
+      Math.max(0, Number(state.browserTabs?.activeIndex) || 0),
+      savedTabs.length - 1,
+    );
+    const createdIds = savedTabs.map((t) =>
+      makeTab(t.url, {
+        title: t.title,
+        favicon: t.favicon,
+        lazy: true,
+        background: true,
+      }),
+    );
+    switchTab(createdIds[idx]);
+  } else {
+    makeTab();
+  }
   win.on("resize", () => emit("window:resize"));
   win.on("closed", () => {
+    flushBrowserSession(browserSessionRef);
     for (const t of tabs)
       if (!t.view.webContents.isDestroyed()) t.view.webContents.close();
     tabs = [];
@@ -3125,6 +3492,7 @@ function stopEngine(force = false) {
   serverModel = null;
 }
 app.on("before-quit", () => {
+  flushBrowserSession(browserSessionRef);
   computerUse?.stop();
   for (const id of retryTimers.keys()) cancelScheduledRecovery(id);
   stopDictation();
@@ -4056,7 +4424,7 @@ ipcMain.handle("agent:stop", async (_e, id) => {
     }
   }
 });
-ipcMain.handle("browser:new", () => makeTab());
+ipcMain.handle("browser:new", (_e, url) => makeTab(url));
 ipcMain.handle("browser:switch", (_e, id) => switchTab(id));
 ipcMain.handle("browser:close", (_e, id) => closeTab(id));
 ipcMain.handle("browser:layout", (_e, b) => {
@@ -4073,7 +4441,72 @@ ipcMain.handle("browser:forward", () => {
     view.webContents.navigationHistory.goForward();
 });
 ipcMain.handle("browser:reload", () => view.webContents.reload());
+ipcMain.handle("browser:stop", () => {
+  if (view && !view.webContents.isDestroyed()) view.webContents.stop();
+});
 ipcMain.handle("browser:get", () => browserState());
+ipcMain.handle("browser:bookmarks:list", () => listHydratedBookmarks());
+ipcMain.handle("browser:bookmarks:add", async (_e, payload = {}) => {
+  const cleanUrl = normalizeBookmarkUrl(payload.url);
+  let hostname = cleanUrl;
+  try {
+    hostname = new URL(cleanUrl).hostname.replace(/^www\./, "");
+  } catch {}
+  const title = String(payload.title || "").trim().slice(0, 120) || hostname;
+  const activeTabObj = tabs.find((x) => x.id === activeTab);
+  const favicon =
+    String(payload.favicon || "").trim() ||
+    (payload.captureActive && activeTabObj?.favicon) ||
+    fallbackFavicon(cleanUrl);
+  const list = Array.isArray(state.bookmarks) ? [...state.bookmarks] : [];
+  let entry = list.find((b) => sameBookmarkTarget(b.url, cleanUrl));
+  const now = Date.now();
+  if (entry) {
+    entry.url = cleanUrl;
+    entry.title = title;
+    if (favicon) entry.favicon = favicon;
+    entry.updatedAt = now;
+  } else {
+    entry = {
+      id: crypto.randomUUID(),
+      url: cleanUrl,
+      title,
+      favicon,
+      previewFile: "",
+      createdAt: now,
+      updatedAt: now,
+    };
+    list.unshift(entry);
+  }
+  if (payload.captureActive && view && !view.webContents.isDestroyed()) {
+    const jpeg = await captureTabPreview(view.webContents);
+    if (jpeg) {
+      const file = await saveBookmarkPreview(
+        app.getPath("userData"),
+        entry.id,
+        jpeg,
+      );
+      if (file) entry.previewFile = file;
+    }
+  }
+  state.bookmarks = list.slice(0, 100);
+  await save();
+  const hydrated = await listHydratedBookmarks();
+  emit("browser:bookmarks", hydrated);
+  return hydrated;
+});
+ipcMain.handle("browser:bookmarks:remove", async (_e, id) => {
+  const list = Array.isArray(state.bookmarks) ? state.bookmarks : [];
+  const target = list.find((b) => b.id === id);
+  if (target?.previewFile) {
+    await deleteBookmarkPreview(app.getPath("userData"), target.previewFile);
+  }
+  state.bookmarks = list.filter((b) => b.id !== id);
+  await save();
+  const hydrated = await listHydratedBookmarks();
+  emit("browser:bookmarks", hydrated);
+  return hydrated;
+});
 
 ipcMain.handle("mcp:list", () =>
   (state.mcpServers || []).map((x) => ({

@@ -65,6 +65,22 @@ const PROVIDERS = {
     defaultContext: 128000,
     fallbackModels: ['mistral-large-latest', 'codestral-latest'],
   },
+  nvidia: {
+    id: 'nvidia',
+    label: 'NVIDIA NIM',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    protocol: 'openai',
+    defaultContext: 131072,
+    fallbackModels: [
+      'qwen/qwen3-235b-a22b',
+      'qwen/qwen2.5-coder-32b-instruct',
+      'deepseek-ai/deepseek-r1',
+      'deepseek-ai/deepseek-v3.1',
+      'meta/llama-3.3-70b-instruct',
+      'nvidia/llama-3.3-nemotron-super-49b-v1',
+      'mistralai/mistral-large-2-instruct',
+    ],
+  },
   custom: {
     id: 'custom',
     label: 'Compatible OpenAI',
@@ -82,11 +98,13 @@ function detectProvider(apiKey = '', name = '', customBaseUrl = '', forcedProvid
   if (k.startsWith('sk-ant-')) return 'anthropic';
   if (k.startsWith('AIza')) return 'gemini';
   if (k.startsWith('sk-or-')) return 'openrouter';
+  if (k.startsWith('nvapi-')) return 'nvidia';
   if (k.startsWith('xai-')) return 'xai';
   if (k.startsWith('gsk_')) return 'groq';
   if (/anthropic|claude/.test(hint)) return 'anthropic';
   if (/gemini|generativelanguage|google/.test(hint)) return 'gemini';
   if (/openrouter/.test(hint)) return 'openrouter';
+  if (/nvidia|integrate\.api\.nvidia|\bnim\b/.test(hint)) return 'nvidia';
   if (/deepseek/.test(hint)) return 'deepseek';
   if (/mistral|codestral/.test(hint)) return 'mistral';
   if (/groq/.test(hint)) return 'groq';
@@ -130,7 +148,7 @@ async function discoverModels({ provider, apiKey, baseUrl }) {
     }
     const json = await r.json();
     const rawList = Array.isArray(json.data) ? json.data : Array.isArray(json.models) ? json.models : [];
-    const skipRe = /(embedding|whisper|tts-|dall-e|moderation|babbage|davinci|realtime|audio|transcribe|imagen|veo|aqa)/i;
+    const skipRe = /(embedding|embed|rerank|retriever|guard|reward|whisper|tts-|dall-e|moderation|babbage|davinci|realtime|audio|transcribe|imagen|veo|aqa|sdxl|flux|stable-diffusion|cosmos|trellis|parakeet|riva|canary|deplot|kosmos|ocr|parse|clip|detector|gliner|-pii\b)/i;
     const cleaned = rawList
       .map(item => ({
         id: String(item.id || item.name || '').replace(/^models\//, ''),
@@ -139,6 +157,18 @@ async function discoverModels({ provider, apiKey, baseUrl }) {
       .filter(m => m.id && !skipRe.test(m.id));
     if (!cleaned.length) {
       return cfg.fallbackModels.map(id => ({ id, contextLimit: estimateModelContext(provider, id) }));
+    }
+    if (provider === 'nvidia') {
+      const rank = (id) => {
+        const s = id.toLowerCase();
+        if (/qwen3|qwen2\.5-coder/.test(s)) return 0;
+        if (/deepseek-r1|deepseek-v3/.test(s)) return 1;
+        if (/kimi|glm-4|gpt-oss/.test(s)) return 2;
+        if (/nemotron.*super|nemotron.*ultra|llama-4|llama-3\.3/.test(s)) return 3;
+        if (/qwen|deepseek|mistral|codestral|gemma-3/.test(s)) return 4;
+        return 5;
+      };
+      cleaned.sort((a, b) => rank(a.id) - rank(b.id) || a.id.localeCompare(b.id));
     }
     // Deduplicate and cap at 60 top models
     const seen = new Set();
